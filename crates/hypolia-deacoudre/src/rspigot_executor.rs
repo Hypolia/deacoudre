@@ -219,7 +219,7 @@ impl RspigotExecutor {
                 self.lift(player, from, target, spot, rotation).await;
             }
             other => {
-                if let Some((_, from)) = other {
+                if let Some((_, from)) = other.filter(|(_, from)| *from != target) {
                     self.set_platform(from, false);
                 }
                 self.set_platform(target, true);

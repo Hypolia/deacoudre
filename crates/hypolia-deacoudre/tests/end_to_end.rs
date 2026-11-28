@@ -747,6 +747,11 @@ fn spec_dac_17_fall_damage_placing_breaking_dropping_and_flowing_are_cancelled()
     } else {
         (bob, alice)
     };
+    let other_name = if other.id == PlayerId::offline("Bob") {
+        "Bob"
+    } else {
+        "Alice"
+    };
 
     let started = Instant::now();
     let mut y = jumper.pos.y;
@@ -785,13 +790,13 @@ fn spec_dac_17_fall_damage_placing_breaking_dropping_and_flowing_are_cancelled()
     rig.core.pump(Duration::from_millis(800));
     rig.core
         .server
-        .handle(Inbound::Console("gamemode creative Bob".to_owned()));
-    rig.core
-        .server
-        .handle(Inbound::Console("give Bob minecraft:stone 8".to_owned()));
-    rig.core.server.handle(Inbound::Console(
-        "give Bob minecraft:water_bucket 1".to_owned(),
-    ));
+        .handle(Inbound::Console(format!("gamemode creative {other_name}")));
+    rig.core.server.handle(Inbound::Console(format!(
+        "give {other_name} minecraft:stone 8"
+    )));
+    rig.core.server.handle(Inbound::Console(format!(
+        "give {other_name} minecraft:water_bucket 1"
+    )));
     rig.core.server.handle(Inbound::Console(
         "setblock 0 66 8 minecraft:water".to_owned(),
     ));
@@ -799,75 +804,85 @@ fn spec_dac_17_fall_damage_placing_breaking_dropping_and_flowing_are_cancelled()
     confirm_teleports(&mut rig.core.server, &mut other);
 
     let mut sequence = 1;
-    rig.core.server.handle(Inbound::Input {
-        player: other.id,
-        input: PlayerInput::Dig {
-            action: DigAction::Start,
-            pos: ground,
-            face: Direction::Up,
-            sequence,
-        },
-    });
-    rig.core.server.deliver();
-    rig.core.pump(Duration::from_millis(400));
-
-    rig.core.server.handle(Inbound::Input {
-        player: other.id,
-        input: PlayerInput::Move {
-            position: None,
-            rotation: Some(rspigot_domain::Rotation {
-                yaw: 0.0,
-                pitch: 90.0,
-            }),
-            on_ground: true,
-        },
-    });
-    rig.core.server.deliver();
-    rig.core.pump(Duration::from_millis(100));
-    for slot in 0..9u8 {
-        let act = |rig: &mut Rig, input: PlayerInput| {
-            rig.core.server.handle(Inbound::Input {
-                player: other.id,
-                input,
-            });
-            rig.core.server.deliver();
-            rig.core.pump(Duration::from_millis(60));
-        };
-        act(&mut rig, PlayerInput::HeldSlot(slot));
-        sequence += 1;
-        act(
-            &mut rig,
-            PlayerInput::UseItemOn {
-                hand: Hand::Main,
+    for _attempt in 0..5 {
+        let seen = rig.seen.entries();
+        if ["place", "break"]
+            .iter()
+            .all(|kind| seen.iter().any(|(seen_kind, _)| seen_kind == kind))
+        {
+            break;
+        }
+        confirm_teleports(&mut rig.core.server, &mut other);
+        rig.core.server.handle(Inbound::Input {
+            player: other.id,
+            input: PlayerInput::Dig {
+                action: DigAction::Start,
                 pos: ground,
                 face: Direction::Up,
-                cursor: Vec3::new(0.5, 1.0, 0.5),
-                inside_block: false,
                 sequence,
             },
-        );
-        sequence += 1;
-        act(
-            &mut rig,
-            PlayerInput::UseItem {
-                hand: Hand::Main,
-                sequence,
-                rotation: rspigot_domain::Rotation {
+        });
+        rig.core.server.deliver();
+        rig.core.pump(Duration::from_millis(400));
+
+        rig.core.server.handle(Inbound::Input {
+            player: other.id,
+            input: PlayerInput::Move {
+                position: None,
+                rotation: Some(rspigot_domain::Rotation {
                     yaw: 0.0,
                     pitch: 90.0,
+                }),
+                on_ground: true,
+            },
+        });
+        rig.core.server.deliver();
+        rig.core.pump(Duration::from_millis(100));
+        for slot in 0..9u8 {
+            let act = |rig: &mut Rig, input: PlayerInput| {
+                rig.core.server.handle(Inbound::Input {
+                    player: other.id,
+                    input,
+                });
+                rig.core.server.deliver();
+                rig.core.pump(Duration::from_millis(60));
+            };
+            act(&mut rig, PlayerInput::HeldSlot(slot));
+            sequence += 1;
+            act(
+                &mut rig,
+                PlayerInput::UseItemOn {
+                    hand: Hand::Main,
+                    pos: ground,
+                    face: Direction::Up,
+                    cursor: Vec3::new(0.5, 1.0, 0.5),
+                    inside_block: false,
+                    sequence,
                 },
-            },
-        );
-        sequence += 1;
-        act(
-            &mut rig,
-            PlayerInput::Dig {
-                action: DigAction::DropItem,
-                pos: BlockPos::new(0, 0, 0),
-                face: Direction::Down,
-                sequence,
-            },
-        );
+            );
+            sequence += 1;
+            act(
+                &mut rig,
+                PlayerInput::UseItem {
+                    hand: Hand::Main,
+                    sequence,
+                    rotation: rspigot_domain::Rotation {
+                        yaw: 0.0,
+                        pitch: 90.0,
+                    },
+                },
+            );
+            sequence += 1;
+            act(
+                &mut rig,
+                PlayerInput::Dig {
+                    action: DigAction::DropItem,
+                    pos: BlockPos::new(0, 0, 0),
+                    face: Direction::Down,
+                    sequence,
+                },
+            );
+        }
     }
     let seen = rig.seen.entries();
     for kind in ["fall_damage", "place", "break", "drop", "flow"] {
