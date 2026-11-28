@@ -144,10 +144,14 @@ impl DeaCoudrePlugin {
         player.game_mode.set(GameMode::Adventure);
         player.inventory.clear();
         runtime.roster.insert(player.clone());
+        let (position, rotation) = match runtime.handle.snapshot().phase {
+            PhaseKind::Playing | PhaseKind::Ended => runtime.layout.stands(),
+            PhaseKind::Waiting | PhaseKind::Countdown => runtime.layout.waiting_room(),
+        };
         let location = Location {
             world: runtime.arena.world.id().to_owned(),
-            position: runtime.layout.waiting_spawn(),
-            rotation: Rotation::default(),
+            position,
+            rotation,
         };
         if let Err(error) = player.location.teleport_to(&location).await {
             tracing::warn!(player = %player.name, "téléportation à l'arrivée impossible : {error}");

@@ -1,9 +1,9 @@
 use std::collections::BTreeSet;
 
 use deacoudre_domain::TierIndex;
-use rspigot_plugin::{BlockPos, BlockType, Position};
+use rspigot_plugin::{BlockPos, BlockType, Position, Rotation};
 
-use super::settings::ArenaSettings;
+use super::settings::{ArenaSettings, SpotSetting};
 
 const CHUNK_SIZE: i32 = 16;
 const PLATFORM_HALF: i32 = 1;
@@ -71,18 +71,28 @@ impl Layout {
         f64::from(self.y_water() + self.tier_height(tier) + 1)
     }
 
-    pub fn tier_spot(&self, tier: TierIndex) -> Position {
-        Position {
-            x: f64::from(self.center_x()) + 0.5,
-            y: self.tier_stand_y(tier),
-            z: f64::from(self.min_z() - 1) + 0.5,
-        }
+    pub fn tier_spot(&self, tier: TierIndex) -> (Position, Rotation) {
+        let (x, z) = self.platform_center();
+        let yaw = self.settings.diving_board.map_or(0.0, |board| board.yaw);
+        (
+            Position {
+                x,
+                y: self.tier_stand_y(tier),
+                z,
+            },
+            Rotation { yaw, pitch: 0.0 },
+        )
     }
 
     pub fn platform_center(&self) -> (f64, f64) {
-        (
-            f64::from(self.center_x()) + 0.5,
-            f64::from(self.min_z() - 1) + 0.5,
+        self.settings.diving_board.map_or_else(
+            || {
+                (
+                    f64::from(self.center_x()) + 0.5,
+                    f64::from(self.min_z() - 1) + 0.5,
+                )
+            },
+            |board| (board.x, board.z),
         )
     }
 
@@ -90,7 +100,19 @@ impl Layout {
         self.settings.platform_radius
     }
 
-    pub fn waiting_spawn(&self) -> Position {
+    pub fn waiting_room(&self) -> (Position, Rotation) {
+        self.settings
+            .waiting_room
+            .map_or_else(|| (self.deck_spawn(), Rotation::default()), spot)
+    }
+
+    pub fn stands(&self) -> (Position, Rotation) {
+        self.settings
+            .stands
+            .map_or_else(|| self.waiting_room(), spot)
+    }
+
+    fn deck_spawn(&self) -> Position {
         Position {
             x: f64::from(self.center_x()) + 0.5,
             y: f64::from(self.y_water() + 2),
@@ -118,6 +140,9 @@ impl Layout {
     }
 
     pub fn blocks(&self) -> Vec<(BlockPos, BlockType)> {
+        if self.settings.prebuilt {
+            return Vec::new();
+        }
         let mut blocks = Vec::new();
         self.push_pool(&mut blocks);
         self.push_ring(&mut blocks);
@@ -190,9 +215,25 @@ impl Layout {
     pub fn chunks(&self) -> BTreeSet<(i32, i32)> {
         self.blocks()
             .iter()
-            .map(|(pos, _)| (pos.x.div_euclid(CHUNK_SIZE), pos.z.div_euclid(CHUNK_SIZE)))
+            .map(|(pos, _)| (pos.x, pos.z))
+            .chain(self.pool_columns())
+            .map(|(x, z)| (x.div_euclid(CHUNK_SIZE), z.div_euclid(CHUNK_SIZE)))
             .collect()
     }
+}
+
+fn spot(setting: SpotSetting) -> (Position, Rotation) {
+    (
+        Position {
+            x: setting.x,
+            y: setting.y,
+            z: setting.z,
+        },
+        Rotation {
+            yaw: setting.yaw,
+            pitch: setting.pitch,
+        },
+    )
 }
 
 #[cfg(test)]
@@ -281,14 +322,14 @@ mod tests {
     #[test]
     fn the_first_tier_spot_stands_on_its_platform() {
         let layout = layout();
-        let spot = layout.tier_spot(TierIndex::FIRST);
+        let (spot, _) = layout.tier_spot(TierIndex::FIRST);
         assert_eq!((spot.x, spot.y, spot.z), (0.5, 80.0, -4.5));
         assert_eq!(layout.tier_stand_y(TierIndex::FIRST), 80.0);
     }
 
     #[test]
     fn the_waiting_spawn_is_on_the_south_deck() {
-        let spawn = layout().waiting_spawn();
+        let (spawn, _) = layout().waiting_room();
         assert_eq!((spawn.x, spawn.y, spawn.z), (0.5, 66.0, 8.5));
         let blocks = map(&layout());
         assert_eq!(blocks[&(0, 65, 8)], BlockType::SmoothStone);
@@ -310,8 +351,63 @@ mod tests {
         settings.pool.min.z = 20;
         settings.pool.max.z = 24;
         let layout = Layout::new(settings);
-        let spot = layout.tier_spot(TierIndex::FIRST);
+        let (spot, _) = layout.tier_spot(TierIndex::FIRST);
         assert_eq!((spot.x, spot.z), (12.5, 19.5));
+    }
+
+    fn prebuilt() -> Layout {
+        let mut settings = ArenaSettings::default();
+        settings.prebuilt = true;
+        settings.waiting_room = Some(SpotSetting {
+            x: 0.5,
+            y: 120.0,
+            z: 0.5,
+            yaw: 180.0,
+            pitch: 0.0,
+        });
+        settings.stands = Some(SpotSetting {
+            x: 12.5,
+            y: 68.0,
+            z: 0.5,
+            yaw: 90.0,
+            pitch: 15.0,
+        });
+        settings.diving_board = Some(super::super::settings::DivingBoardSetting {
+            x: 0.5,
+            z: -8.5,
+            yaw: 0.0,
+        });
+        Layout::new(settings)
+    }
+
+    #[test]
+    fn a_prebuilt_arena_places_no_block() {
+        assert!(prebuilt().blocks().is_empty());
+    }
+
+    #[test]
+    fn a_prebuilt_arena_still_loads_the_pool_chunks() {
+        let chunks = prebuilt().chunks();
+        assert!(chunks.contains(&(-1, -1)));
+        assert!(chunks.contains(&(0, 0)));
+    }
+
+    #[test]
+    fn a_prebuilt_arena_uses_its_own_spots() {
+        let layout = prebuilt();
+        let (room, _) = layout.waiting_room();
+        let (stands, rotation) = layout.stands();
+        assert_eq!(room.y, 120.0);
+        assert_eq!((stands.x, rotation.yaw, rotation.pitch), (12.5, 90.0, 15.0));
+        let (jump, _) = layout.tier_spot(TierIndex::FIRST);
+        assert_eq!((jump.x, jump.y, jump.z), (0.5, 80.0, -8.5));
+        assert_eq!(layout.platform_center(), (0.5, -8.5));
+    }
+
+    #[test]
+    fn without_stands_the_waiting_room_is_used() {
+        let layout = layout();
+        assert_eq!(layout.stands().0, layout.waiting_room().0);
     }
 
     #[test]

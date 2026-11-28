@@ -10,6 +10,19 @@ const WORLD_SEED: i64 = 0;
 const WORLD_NAMESPACE: &str = "rspigot";
 const ALREADY_EXISTS: &str = "already exists";
 const NOON: i64 = 6000;
+const DEFAULT_WORLD_NAMES: [&str; 3] = ["world", "overworld", "minecraft:overworld"];
+
+fn is_default_world(name: &str) -> bool {
+    DEFAULT_WORLD_NAMES.contains(&name)
+}
+
+fn prebuilt_world_id(name: &str) -> String {
+    if name.contains(':') {
+        name.to_owned()
+    } else {
+        created_world_id(name)
+    }
+}
 
 fn created_world_id(name: &str) -> String {
     format!("{WORLD_NAMESPACE}:{name}")
@@ -28,20 +41,15 @@ pub struct Arena {
 
 impl Arena {
     pub async fn create(server: &Server, settings: ArenaSettings) -> Result<Self, ArenaError> {
-        let options = WorldOptions {
-            name: settings.world_name.clone(),
-            dimension: Dimension::Overworld,
-            seed: WORLD_SEED,
-            generator: Generator::Void,
-            structures: false,
-        };
-        let (world, reused) = match server.world.create(options).await {
-            Ok(world) => (world, false),
-            Err(Error::Action(error)) if is_already_created(&error) => (
-                server.world.by_id(created_world_id(&settings.world_name)),
+        let (world, reused) = if is_default_world(&settings.world_name) {
+            (server.world.clone(), true)
+        } else if settings.prebuilt {
+            (
+                server.world.by_id(prebuilt_world_id(&settings.world_name)),
                 true,
-            ),
-            Err(error) => return Err(error.into()),
+            )
+        } else {
+            Self::generated_world(server, &settings).await?
         };
         world.time.set(NOON);
         world.weather.set(Weather::Clear);
@@ -56,6 +64,27 @@ impl Arena {
             layout: Layout::new(settings),
             reused,
         })
+    }
+
+    async fn generated_world(
+        server: &Server,
+        settings: &ArenaSettings,
+    ) -> Result<(World, bool), ArenaError> {
+        let options = WorldOptions {
+            name: settings.world_name.clone(),
+            dimension: Dimension::Overworld,
+            seed: WORLD_SEED,
+            generator: Generator::Void,
+            structures: false,
+        };
+        match server.world.create(options).await {
+            Ok(world) => Ok((world, false)),
+            Err(Error::Action(error)) if is_already_created(&error) => Ok((
+                server.world.by_id(created_world_id(&settings.world_name)),
+                true,
+            )),
+            Err(error) => Err(error.into()),
+        }
     }
 
     pub fn place_chunk(&self, chunk_x: i32, chunk_z: i32) -> usize {
@@ -89,6 +118,14 @@ mod tests {
             kind,
             reason: reason.to_owned(),
         }
+    }
+
+    #[test]
+    fn a_prebuilt_world_name_without_namespace_gets_the_server_one() {
+        assert_eq!(prebuilt_world_id("dac"), "rspigot:dac");
+        assert_eq!(prebuilt_world_id("minecraft:the_end"), "minecraft:the_end");
+        assert!(is_default_world("minecraft:overworld"));
+        assert!(!is_default_world("deacoudre"));
     }
 
     #[test]

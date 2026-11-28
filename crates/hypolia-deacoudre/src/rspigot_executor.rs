@@ -1,7 +1,8 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use deacoudre_domain::{Column, Effect, MatchResult, PlayerColor, PlayerId};
+use deacoudre_domain::{Column, Effect, MatchResult, PhaseKind, PlayerColor, PlayerId};
 use futures_util::future::join_all;
 use hypolia_protocol::{MatchReportAck, ServerPhase};
 use rspigot_plugin::{
@@ -137,6 +138,7 @@ pub struct RspigotExecutor {
     server_id: String,
     reports: Arc<ReportTracker>,
     ephemeral: bool,
+    started: AtomicBool,
 }
 
 impl RspigotExecutor {
@@ -157,7 +159,27 @@ impl RspigotExecutor {
             server_id,
             reports,
             ephemeral,
+            started: AtomicBool::new(false),
         }
+    }
+
+    fn resting_spot(&self) -> (Position, Rotation) {
+        if self.started.load(Ordering::Relaxed) {
+            self.arena.layout.stands()
+        } else {
+            self.arena.layout.waiting_room()
+        }
+    }
+
+    async fn send_everyone_to_the_stands(&self) {
+        let (position, rotation) = self.arena.layout.stands();
+        let players = self.roster.all();
+        join_all(
+            players
+                .iter()
+                .map(|player| self.teleport(player, position, rotation)),
+        )
+        .await;
     }
 
     fn location(&self, position: Position, rotation: Rotation) -> Location {
@@ -303,24 +325,26 @@ impl RspigotExecutor {
 impl Executor for RspigotExecutor {
     async fn apply(&self, effect: Effect) {
         match effect {
-            Effect::PhaseChanged(_) => {}
+            Effect::PhaseChanged(phase) => {
+                let started = matches!(phase, PhaseKind::Playing | PhaseKind::Ended);
+                let was_started = self.started.swap(started, Ordering::Relaxed);
+                if started && !was_started {
+                    self.send_everyone_to_the_stands().await;
+                }
+            }
             Effect::SendToWaitingArea(PlayerId(uuid)) => {
                 if let Some(player) = self.roster.get(uuid) {
                     player.game_mode.set(GameMode::Adventure);
                     player.health.set(20.0);
                     player.food.set_level(20);
-                    self.teleport(
-                        &player,
-                        self.arena.layout.waiting_spawn(),
-                        Rotation::default(),
-                    )
-                    .await;
+                    let (position, rotation) = self.resting_spot();
+                    self.teleport(&player, position, rotation).await;
                 }
             }
             Effect::PlaceOnTier { player, tier } => {
                 if let Some(player) = self.roster.get(player.0) {
-                    let spot = self.arena.layout.tier_spot(tier);
-                    self.teleport(&player, spot, Rotation::default()).await;
+                    let (position, rotation) = self.arena.layout.tier_spot(tier);
+                    self.teleport(&player, position, rotation).await;
                 }
             }
             Effect::GiveJumpItems(PlayerId(uuid)) => {
