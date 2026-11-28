@@ -80,6 +80,17 @@ raté     = −round_half_up(miss_base × mult)
 refus    = −round_half_up(miss_base × 1.00)
 ```
 
+| Situation | Palier | Points |
+|---|---|---|
+| Aucun voisin | 1 (×1) | +10 |
+| 1 voisin | 2 (×1,5) | +23 |
+| 2 voisins | 3 (×2) | +40 |
+| 3 voisins | 1 | +25 |
+| Dé à coudre | 3 | +100 |
+| Raté | 1 | −15 |
+| Raté | 3 | −30 |
+| Refus | — | −15 |
+
 `round_half_up` s'applique à la valeur absolue : 22,5 → 23, −22,5 → −23. Avec `Multiplier` en centièmes : `(raw × m + 50) / 100`.
 
 Cycle :

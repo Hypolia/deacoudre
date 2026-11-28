@@ -24,15 +24,24 @@ impl Pool {
         columns: impl IntoIterator<Item = Column>,
         y_water: i32,
     ) -> Result<Self, DomainError> {
-        todo!()
+        let columns: BTreeSet<Column> = columns.into_iter().collect();
+        if columns.is_empty() {
+            return Err(DomainError::EmptyPool);
+        }
+        Ok(Self { columns, y_water })
     }
 
     pub fn rectangle(min: Column, max: Column, y_water: i32) -> Result<Self, DomainError> {
-        todo!()
+        let (x0, x1) = (min.x.min(max.x), min.x.max(max.x));
+        let (z0, z1) = (min.z.min(max.z), min.z.max(max.z));
+        Self::new(
+            (x0..=x1).flat_map(|x| (z0..=z1).map(move |z| Column { x, z })),
+            y_water,
+        )
     }
 
     pub fn contains(&self, column: Column) -> bool {
-        todo!()
+        self.columns.contains(&column)
     }
 
     pub fn columns(&self) -> impl Iterator<Item = Column> + '_ {
@@ -66,7 +75,10 @@ impl Multiplier {
     pub const ONE: Self = Self(100);
 
     pub fn from_hundredths(hundredths: u16) -> Result<Self, DomainError> {
-        todo!()
+        if hundredths < 100 {
+            return Err(DomainError::MultiplierBelowOne(hundredths));
+        }
+        Ok(Self(hundredths))
     }
 
     pub const fn hundredths(self) -> u16 {
@@ -88,7 +100,22 @@ impl Tiers {
     pub const MAX: usize = u8::MAX as usize;
 
     pub fn new(tiers: Vec<Tier>) -> Result<Self, DomainError> {
-        todo!()
+        if tiers.is_empty() {
+            return Err(DomainError::NoTier);
+        }
+        if tiers.len() > Self::MAX {
+            return Err(DomainError::TooManyTiers {
+                max: Self::MAX,
+                got: tiers.len(),
+            });
+        }
+        if tiers
+            .windows(2)
+            .any(|pair| pair[0].height >= pair[1].height)
+        {
+            return Err(DomainError::TiersNotIncreasing);
+        }
+        Ok(Self(tiers))
     }
 
     pub fn get(&self, index: TierIndex) -> Tier {
@@ -104,9 +131,10 @@ impl Tiers {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (TierIndex, Tier)> + '_ {
-        todo!();
-        #[allow(unreachable_code)]
-        std::iter::empty()
+        self.0
+            .iter()
+            .enumerate()
+            .map(|(i, tier)| (TierIndex(u8::try_from(i).unwrap_or(u8::MAX)), *tier))
     }
 }
 
@@ -119,7 +147,8 @@ impl TierIndex {
 
     /// Palier suivant, ou `None` au dernier palier de `tiers`.
     pub fn next(self, tiers: &Tiers) -> Option<Self> {
-        todo!()
+        let next = self.0.checked_add(1)?;
+        (usize::from(next) < tiers.len()).then_some(Self(next))
     }
 
     /// Numéro affiché au joueur : 1 pour le premier palier.
@@ -162,4 +191,65 @@ impl PlayerColor {
         Self::Red,
         Self::Black,
     ];
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tier(height: u32, hundredths: u16) -> Tier {
+        Tier {
+            height,
+            multiplier: Multiplier::from_hundredths(hundredths).unwrap(),
+        }
+    }
+
+    #[test]
+    fn pool_rejects_empty() {
+        assert_eq!(Pool::new([], 60), Err(DomainError::EmptyPool));
+    }
+
+    #[test]
+    fn pool_rectangle_is_inclusive_and_normalized() {
+        let pool = Pool::rectangle(Column { x: 2, z: 1 }, Column { x: 0, z: 0 }, 60).unwrap();
+        assert_eq!(pool.len(), 6);
+        assert!(pool.contains(Column { x: 2, z: 1 }));
+        assert!(pool.contains(Column { x: 0, z: 0 }));
+        assert!(!pool.contains(Column { x: 3, z: 0 }));
+    }
+
+    #[test]
+    fn multiplier_rejects_below_one() {
+        assert_eq!(
+            Multiplier::from_hundredths(99),
+            Err(DomainError::MultiplierBelowOne(99))
+        );
+        assert_eq!(Multiplier::from_hundredths(100), Ok(Multiplier::ONE));
+    }
+
+    #[test]
+    fn tiers_validation() {
+        assert_eq!(Tiers::new(vec![]), Err(DomainError::NoTier));
+        assert_eq!(
+            Tiers::new(vec![tier(5, 100), tier(5, 150)]),
+            Err(DomainError::TiersNotIncreasing)
+        );
+        let many = (0..=Tiers::MAX as u32).map(|h| tier(h, 100)).collect();
+        assert!(matches!(
+            Tiers::new(many),
+            Err(DomainError::TooManyTiers { .. })
+        ));
+        let full = (0..Tiers::MAX as u32).map(|h| tier(h, 100)).collect();
+        assert!(Tiers::new(full).is_ok());
+    }
+
+    #[test]
+    fn tier_index_only_climbs_and_iter_lists_all() {
+        let tiers = Tiers::new(vec![tier(5, 100), tier(10, 150)]).unwrap();
+        let second = TierIndex::FIRST.next(&tiers).unwrap();
+        assert_eq!(second.number(), 2);
+        assert_eq!(second.next(&tiers), None);
+        let listed: Vec<_> = tiers.iter().map(|(i, t)| (i.number(), t.height)).collect();
+        assert_eq!(listed, vec![(1, 5), (2, 10)]);
+    }
 }
