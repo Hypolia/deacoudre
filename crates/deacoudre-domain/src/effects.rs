@@ -24,6 +24,9 @@ pub enum Effect {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Announcement {
+    CountdownStarted {
+        seconds: u32,
+    },
     CountdownTick {
         seconds: u32,
     },
@@ -83,7 +86,16 @@ pub struct Standing {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PhaseView {
+    Waiting { players: usize, min: usize },
+    Countdown { remaining: u32, total: u32 },
+    Playing { elapsed: u32 },
+    Ended { winners: Vec<PlayerId> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScoreboardView {
+    pub phase: PhaseView,
     pub round: u32,
     pub of: u32,
     pub jumper: Option<PlayerId>,

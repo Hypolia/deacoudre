@@ -1,6 +1,6 @@
 # Hypolia Dé à coudre
 
-Mini-jeu Dé à coudre : arène générée dans un monde vide, HUD, heartbeat orchestrateur, retour au hub.
+Mini-jeu Dé à coudre : amphithéâtre autour du bassin, plateforme mobile à trois niveaux (25, 50 et 75 blocs), HUD aux couleurs du réseau, heartbeat orchestrateur, retour au hub.
 
 Images publiées :
 
@@ -24,6 +24,23 @@ RSPIGOT_URL=http://127.0.0.1:25583 RSPIGOT_PLUGIN_NAME=hypolia-deacoudre cargo r
 ```
 
 Le proxy Velocity se lance depuis [`hypolia/platform`](https://github.com/hypolia/platform).
+
+## Map dans le S3
+
+En production, la map vient du bucket `hypolia-maps`, sous `deacoudre/<nom>/{world.zip,arena.json}`. L'initContainer `map-sync` la copie dans `/data` avant le démarrage du serveur. Le plugin la charge alors telle quelle (`"prebuilt": true`) et ne pose aucun bloc.
+
+`maps/amphitheatre/` contient la map actuelle. Pour la regénérer après un changement du décor :
+
+1. Lancer un serveur vide et le plugin avec `server/arena.json` (le décor est construit au démarrage).
+2. Taper `save-all flush` dans la console du serveur.
+3. Zipper le dossier `world` (sans `players/`) dans `maps/amphitheatre/world.zip`.
+4. Garder `maps/amphitheatre/arena.json` cohérent : le test `the_s3_amphitheatre_matches_the_generated_one` compare ses coordonnées avec l'arène générée.
+
+Envoi dans le bucket, depuis `hypolia/platform` :
+
+```bash
+deploy/scripts/upload-map.sh deacoudre amphitheatre ../deacoudre/maps/amphitheatre
+```
 
 ## Construire les images
 

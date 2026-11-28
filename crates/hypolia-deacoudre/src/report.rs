@@ -135,7 +135,7 @@ pub fn reward_display(reward: &PlayerReward) -> RewardDisplay {
         lines: hypolia_protocol::chat::reward_recap(GAME_LABEL, reward),
         title: reward
             .game_level_up
-            .then(|| format!("§dNiveau {} {GAME_LABEL} !", reward.game.level)),
+            .then(|| format!("§dLevel {} {GAME_LABEL} !", reward.game.level)),
     }
 }
 
@@ -315,7 +315,7 @@ mod tests {
             network_level_up: false,
         };
         let display = reward_display(&reward);
-        assert_eq!(display.title.as_deref(), Some("§dNiveau 12 Dé à coudre !"));
+        assert_eq!(display.title.as_deref(), Some("§dLevel 12 Dé à coudre !"));
         assert!(
             display
                 .lines

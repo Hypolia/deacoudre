@@ -3,9 +3,9 @@ use std::collections::BTreeMap;
 use crate::rng::Rng;
 use crate::scoring::orthogonal_solid;
 use crate::{
-    Announcement, Cell, Column, Effect, MatchOutcome, MatchResult, Multiplier, PlayerColor,
-    PlayerId, Pool, ScoreboardView, Scoring, Standing, TierIndex, Tiers, miss_points, neighbours,
-    rank, success_points,
+    Announcement, Cell, Column, Effect, MatchOutcome, MatchResult, Multiplier, PhaseView,
+    PlayerColor, PlayerId, Pool, ScoreboardView, Scoring, Standing, TierIndex, Tiers, miss_points,
+    neighbours, rank, success_points,
 };
 
 const TICKS_PER_SECOND: u32 = 20;
@@ -61,6 +61,10 @@ pub enum Event {
     ForceStart,
     Stop,
     TierUp(PlayerId),
+    ChooseTier {
+        player: PlayerId,
+        tier: TierIndex,
+    },
     LeftPlatform(PlayerId),
     /// Pieds passés sous `y_water + 1`. `None` = hors du bassin.
     Impact {
@@ -163,7 +167,15 @@ impl Game {
                 Phase::Playing(_) => self.end_game(&mut out),
                 Phase::Waiting | Phase::Ended(_) => {}
             },
-            Event::TierUp(player) => self.tier_up(&mut out, player),
+            Event::TierUp(player) => {
+                if let Some(next) = self
+                    .jump_of(player)
+                    .and_then(|jump| jump.tier.next(&self.rules.tiers))
+                {
+                    self.choose_tier(&mut out, player, next);
+                }
+            }
+            Event::ChooseTier { player, tier } => self.choose_tier(&mut out, player, tier),
             Event::LeftPlatform(player) => {
                 if let Some(jump) = self.jump_of(player)
                     && matches!(jump.stage, Stage::Prepare(_))
@@ -236,8 +248,32 @@ impl Game {
         self.pool.len() - self.plugged.len()
     }
 
+    fn phase_view(&self) -> PhaseView {
+        match &self.phase {
+            Phase::Waiting => PhaseView::Waiting {
+                players: self.players.len(),
+                min: self.min_players(),
+            },
+            Phase::Countdown(remaining) => PhaseView::Countdown {
+                remaining: *remaining,
+                total: self.rules.timings.countdown,
+            },
+            Phase::Playing(_) => PhaseView::Playing {
+                elapsed: self.elapsed,
+            },
+            Phase::Ended(_) => PhaseView::Ended {
+                winners: rank(&self.players)
+                    .into_iter()
+                    .filter(|(place, _)| *place == 1)
+                    .map(|(_, standing)| standing.player)
+                    .collect(),
+            },
+        }
+    }
+
     fn scoreboard(&self, jumper: Option<PlayerId>) -> Effect {
         Effect::Scoreboard(ScoreboardView {
+            phase: self.phase_view(),
             round: self.round,
             of: self.rules.rounds,
             jumper,
@@ -289,9 +325,10 @@ impl Game {
         if matches!(self.phase, Phase::Waiting) && self.players.len() >= self.min_players() {
             self.phase = Phase::Countdown(self.rules.timings.countdown);
             out.push(Effect::PhaseChanged(PhaseKind::Countdown));
-            out.push(Effect::Announce(Announcement::CountdownTick {
+            out.push(Effect::Announce(Announcement::CountdownStarted {
                 seconds: seconds(self.rules.timings.countdown),
             }));
+            out.push(self.scoreboard(None));
         }
     }
 
@@ -366,10 +403,15 @@ impl Game {
                     out.push(Effect::Announce(Announcement::CountdownTick {
                         seconds: left / TICKS_PER_SECOND,
                     }));
+                    out.push(self.scoreboard(None));
                 }
             }
-            Phase::Playing(_) => {
+            Phase::Playing(play) => {
+                let jumper = play.jump.player;
                 self.elapsed = self.elapsed.saturating_add(1);
+                if self.elapsed.is_multiple_of(TICKS_PER_SECOND) {
+                    out.push(self.scoreboard(Some(jumper)));
+                }
                 self.tick_jump(out);
             }
             Phase::Ended(ended) => {
@@ -446,22 +488,22 @@ impl Game {
         out.push(self.prepare_tick(jump, prepare));
     }
 
-    fn tier_up(&mut self, out: &mut Vec<Effect>, player: PlayerId) {
+    fn choose_tier(&mut self, out: &mut Vec<Effect>, player: PlayerId, tier: TierIndex) {
         let Some(jump) = self.jump_of(player) else {
             return;
         };
         let Stage::Prepare(remaining) = jump.stage else {
             return;
         };
-        let Some(next) = jump.tier.next(&self.rules.tiers) else {
+        if jump.tier == tier || usize::from(tier.number()) > self.rules.tiers.len() {
             return;
-        };
+        }
         let Phase::Playing(play) = &mut self.phase else {
             return;
         };
-        play.jump.tier = next;
+        play.jump.tier = tier;
         let jump = play.jump;
-        out.push(Effect::PlaceOnTier { player, tier: next });
+        out.push(Effect::PlaceOnTier { player, tier });
         out.push(self.prepare_tick(jump, remaining));
     }
 

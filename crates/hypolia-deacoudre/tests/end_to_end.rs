@@ -475,6 +475,15 @@ struct Rig {
     spy: tokio::task::JoinHandle<Result<(), rspigot_plugin::Error>>,
 }
 
+fn plain_arena() -> PathBuf {
+    let path =
+        std::env::temp_dir().join(format!("deacoudre-e2e-arena-{}.json", std::process::id()));
+    if !path.exists() {
+        std::fs::write(&path, r#"{"decor": "none", "tiers": [{"height": 15, "multiplier": 100}, {"height": 25, "multiplier": 150}, {"height": 35, "multiplier": 200}]}"#).expect("write the e2e arena");
+    }
+    path
+}
+
 fn test_config(orchestrator: Option<std::net::SocketAddr>) -> DeaCoudreConfig {
     DeaCoudreConfig {
         server_id: "deacoudre-e2e".to_owned(),
@@ -482,7 +491,7 @@ fn test_config(orchestrator: Option<std::net::SocketAddr>) -> DeaCoudreConfig {
         orchestrator_token: orchestrator.map(|_| EXPECTED_TOKEN.to_owned()),
         heartbeat_interval: Duration::from_millis(500),
         ephemeral_pod: orchestrator.is_some(),
-        arena_path: PathBuf::from("/nonexistent-e2e-arena.json"),
+        arena_path: plain_arena(),
         min_players: 2,
         max_players: 4,
         rounds: 1,
@@ -651,6 +660,13 @@ fn spec_dac_19_end_of_game_sends_the_report_returns_everyone_and_ends_the_pod() 
     assert!(report_at < last_lobby && last_lobby < ending_at);
     assert_eq!(guard.unauthorized_requests, 0);
     drop(guard);
+    for player in [&mut alice, &mut bob] {
+        assert!(player.said("RÉCAP DE PARTIE • Dé à coudre"));
+        assert!(player.said("+50 XP • +30 coins"));
+        assert!(player.said("Niveau Dé à coudre 12"));
+        assert!(player.said("Niveau réseau 3"));
+        assert!(player.said("[Rejouer]"));
+    }
     rig.finish();
 }
 
@@ -731,6 +747,11 @@ fn spec_dac_17_fall_damage_placing_breaking_dropping_and_flowing_are_cancelled()
     } else {
         (bob, alice)
     };
+    let other_name = if other.id == PlayerId::offline("Bob") {
+        "Bob"
+    } else {
+        "Alice"
+    };
 
     let started = Instant::now();
     let mut y = jumper.pos.y;
@@ -769,86 +790,99 @@ fn spec_dac_17_fall_damage_placing_breaking_dropping_and_flowing_are_cancelled()
     rig.core.pump(Duration::from_millis(800));
     rig.core
         .server
-        .handle(Inbound::Console("gamemode creative Bob".to_owned()));
-    rig.core
-        .server
-        .handle(Inbound::Console("give Bob minecraft:stone 8".to_owned()));
+        .handle(Inbound::Console(format!("gamemode creative {other_name}")));
+    rig.core.server.handle(Inbound::Console(format!(
+        "give {other_name} minecraft:stone 8"
+    )));
+    rig.core.server.handle(Inbound::Console(format!(
+        "give {other_name} minecraft:water_bucket 1"
+    )));
     rig.core.server.handle(Inbound::Console(
-        "give Bob minecraft:water_bucket 1".to_owned(),
+        "setblock 0 66 8 minecraft:water".to_owned(),
     ));
     rig.core.pump(Duration::from_millis(400));
     confirm_teleports(&mut rig.core.server, &mut other);
 
     let mut sequence = 1;
-    rig.core.server.handle(Inbound::Input {
-        player: other.id,
-        input: PlayerInput::Dig {
-            action: DigAction::Start,
-            pos: ground,
-            face: Direction::Up,
-            sequence,
-        },
-    });
-    rig.core.server.deliver();
-    rig.core.pump(Duration::from_millis(400));
-
-    rig.core.server.handle(Inbound::Input {
-        player: other.id,
-        input: PlayerInput::Move {
-            position: None,
-            rotation: Some(rspigot_domain::Rotation {
-                yaw: 0.0,
-                pitch: 90.0,
-            }),
-            on_ground: true,
-        },
-    });
-    rig.core.server.deliver();
-    rig.core.pump(Duration::from_millis(100));
-    for slot in 0..9u8 {
-        let act = |rig: &mut Rig, input: PlayerInput| {
-            rig.core.server.handle(Inbound::Input {
-                player: other.id,
-                input,
-            });
-            rig.core.server.deliver();
-            rig.core.pump(Duration::from_millis(60));
-        };
-        act(&mut rig, PlayerInput::HeldSlot(slot));
-        sequence += 1;
-        act(
-            &mut rig,
-            PlayerInput::UseItemOn {
-                hand: Hand::Main,
+    for _attempt in 0..5 {
+        let seen = rig.seen.entries();
+        if ["place", "break"]
+            .iter()
+            .all(|kind| seen.iter().any(|(seen_kind, _)| seen_kind == kind))
+        {
+            break;
+        }
+        confirm_teleports(&mut rig.core.server, &mut other);
+        rig.core.server.handle(Inbound::Input {
+            player: other.id,
+            input: PlayerInput::Dig {
+                action: DigAction::Start,
                 pos: ground,
                 face: Direction::Up,
-                cursor: Vec3::new(0.5, 1.0, 0.5),
-                inside_block: false,
                 sequence,
             },
-        );
-        sequence += 1;
-        act(
-            &mut rig,
-            PlayerInput::UseItem {
-                hand: Hand::Main,
-                sequence,
-                rotation: rspigot_domain::Rotation {
+        });
+        rig.core.server.deliver();
+        rig.core.pump(Duration::from_millis(400));
+
+        rig.core.server.handle(Inbound::Input {
+            player: other.id,
+            input: PlayerInput::Move {
+                position: None,
+                rotation: Some(rspigot_domain::Rotation {
                     yaw: 0.0,
                     pitch: 90.0,
+                }),
+                on_ground: true,
+            },
+        });
+        rig.core.server.deliver();
+        rig.core.pump(Duration::from_millis(100));
+        for slot in 0..9u8 {
+            let act = |rig: &mut Rig, input: PlayerInput| {
+                rig.core.server.handle(Inbound::Input {
+                    player: other.id,
+                    input,
+                });
+                rig.core.server.deliver();
+                rig.core.pump(Duration::from_millis(60));
+            };
+            act(&mut rig, PlayerInput::HeldSlot(slot));
+            sequence += 1;
+            act(
+                &mut rig,
+                PlayerInput::UseItemOn {
+                    hand: Hand::Main,
+                    pos: ground,
+                    face: Direction::Up,
+                    cursor: Vec3::new(0.5, 1.0, 0.5),
+                    inside_block: false,
+                    sequence,
                 },
-            },
-        );
-        sequence += 1;
-        act(
-            &mut rig,
-            PlayerInput::Dig {
-                action: DigAction::DropItem,
-                pos: BlockPos::new(0, 0, 0),
-                face: Direction::Down,
-                sequence,
-            },
-        );
+            );
+            sequence += 1;
+            act(
+                &mut rig,
+                PlayerInput::UseItem {
+                    hand: Hand::Main,
+                    sequence,
+                    rotation: rspigot_domain::Rotation {
+                        yaw: 0.0,
+                        pitch: 90.0,
+                    },
+                },
+            );
+            sequence += 1;
+            act(
+                &mut rig,
+                PlayerInput::Dig {
+                    action: DigAction::DropItem,
+                    pos: BlockPos::new(0, 0, 0),
+                    face: Direction::Down,
+                    sequence,
+                },
+            );
+        }
     }
     let seen = rig.seen.entries();
     for kind in ["fall_damage", "place", "break", "drop", "flow"] {
@@ -871,5 +905,58 @@ fn spec_dac_17_fall_damage_placing_breaking_dropping_and_flowing_are_cancelled()
 
     assert_eq!(rig.core.server.player_health(jumper.id), Some(20.0));
     assert_eq!(rig.core.server.player_health(other.id), Some(20.0));
+    rig.finish();
+}
+
+impl TestPlayer {
+    fn teleport_ys_since(&mut self, from: usize) -> Vec<f64> {
+        self.drain_into_log()[from..]
+            .iter()
+            .filter_map(|event| match event {
+                ClientEvent::Teleport { position, .. } => Some(position.y),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn choosing_a_higher_level_lifts_the_platform_block_by_block() {
+    let mut rig = boot(false, |config| config.prepare_secs = 60);
+    let mut alice = join(&mut rig.core.server, "Alice");
+    let mut bob = join(&mut rig.core.server, "Bob");
+    rig.core
+        .run_until("a jumper stands on the first level", |c| {
+            confirm_teleports(&mut c.server, &mut alice);
+            confirm_teleports(&mut c.server, &mut bob);
+            [alice.last_teleport_y(), bob.last_teleport_y()]
+                .iter()
+                .any(|y| y.is_some_and(|y| (y - 80.0).abs() < 0.5))
+        });
+    let jumper = if alice
+        .last_teleport_y()
+        .is_some_and(|y| (y - 80.0).abs() < 0.5)
+    {
+        &mut alice
+    } else {
+        &mut bob
+    };
+    let mark = jumper.drain_into_log().len();
+    rig.core.server.handle(Inbound::Input {
+        player: jumper.id,
+        input: PlayerInput::Command("dac up".to_owned()),
+    });
+    rig.core.server.deliver();
+    rig.core
+        .run_until("the jumper reaches the second level", |c| {
+            confirm_teleports(&mut c.server, jumper);
+            jumper
+                .last_teleport_y()
+                .is_some_and(|y| (y - 90.0).abs() < 0.5)
+        });
+    let path = jumper.teleport_ys_since(mark);
+    let mut steps: Vec<i64> = path.iter().map(|y| y.round() as i64).collect();
+    steps.dedup();
+    assert_eq!(steps, (81..=90).collect::<Vec<i64>>(), "{path:?}");
     rig.finish();
 }

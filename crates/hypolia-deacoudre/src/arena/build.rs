@@ -1,6 +1,6 @@
 use rspigot_plugin::{
-    ActionError, ActionErrorKind, Dimension, Error, GameRule, GameRuleSetting, Generator, Server,
-    Weather, World, WorldOptions,
+    ActionError, ActionErrorKind, BlockType, Dimension, Error, GameRule, GameRuleSetting,
+    Generator, Server, Weather, World, WorldOptions,
 };
 
 use super::layout::Layout;
@@ -10,6 +10,19 @@ const WORLD_SEED: i64 = 0;
 const WORLD_NAMESPACE: &str = "rspigot";
 const ALREADY_EXISTS: &str = "already exists";
 const NOON: i64 = 6000;
+const DEFAULT_WORLD_NAMES: [&str; 3] = ["world", "overworld", "minecraft:overworld"];
+
+fn is_default_world(name: &str) -> bool {
+    DEFAULT_WORLD_NAMES.contains(&name)
+}
+
+fn prebuilt_world_id(name: &str) -> String {
+    if name.contains(':') {
+        name.to_owned()
+    } else {
+        created_world_id(name)
+    }
+}
 
 fn created_world_id(name: &str) -> String {
     format!("{WORLD_NAMESPACE}:{name}")
@@ -28,20 +41,15 @@ pub struct Arena {
 
 impl Arena {
     pub async fn create(server: &Server, settings: ArenaSettings) -> Result<Self, ArenaError> {
-        let options = WorldOptions {
-            name: settings.world_name.clone(),
-            dimension: Dimension::Overworld,
-            seed: WORLD_SEED,
-            generator: Generator::Void,
-            structures: false,
-        };
-        let (world, reused) = match server.world.create(options).await {
-            Ok(world) => (world, false),
-            Err(Error::Action(error)) if is_already_created(&error) => (
-                server.world.by_id(created_world_id(&settings.world_name)),
+        let (world, reused) = if is_default_world(&settings.world_name) {
+            (server.world.clone(), true)
+        } else if settings.prebuilt {
+            (
+                server.world.by_id(prebuilt_world_id(&settings.world_name)),
                 true,
-            ),
-            Err(error) => return Err(error.into()),
+            )
+        } else {
+            Self::generated_world(server, &settings).await?
         };
         world.time.set(NOON);
         world.weather.set(Weather::Clear);
@@ -58,10 +66,41 @@ impl Arena {
         })
     }
 
-    pub fn place_chunk(&self, chunk_x: i32, chunk_z: i32) -> usize {
-        let blocks = self.layout.blocks_in_chunk(chunk_x, chunk_z);
-        for (pos, kind) in &blocks {
-            self.world.block(*pos).set(*kind);
+    async fn generated_world(
+        server: &Server,
+        settings: &ArenaSettings,
+    ) -> Result<(World, bool), ArenaError> {
+        let options = WorldOptions {
+            name: settings.world_name.clone(),
+            dimension: Dimension::Overworld,
+            seed: WORLD_SEED,
+            generator: Generator::Void,
+            structures: false,
+        };
+        match server.world.create(options).await {
+            Ok(world) => Ok((world, false)),
+            Err(Error::Action(error)) if is_already_created(&error) => Ok((
+                server.world.by_id(created_world_id(&settings.world_name)),
+                true,
+            )),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    pub fn place_chunk(&self, chunk_x: i32, chunk_z: i32, water: bool) -> usize {
+        let blocks: Vec<_> = self
+            .layout
+            .blocks_in_chunk(chunk_x, chunk_z)
+            .into_iter()
+            .filter(|block| (block.kind == BlockType::Water) == water)
+            .collect();
+        for block in &blocks {
+            let target = self.world.block(block.pos);
+            if block.properties.is_empty() {
+                target.set(block.kind);
+            } else {
+                target.set_with(block.kind, &block.properties);
+            }
         }
         blocks.len()
     }
@@ -69,13 +108,17 @@ impl Arena {
 
 pub async fn place_all(arena: &Arena) -> usize {
     let mut placed = 0;
-    for (chunk_x, chunk_z) in arena.layout.chunks() {
-        let chunk = arena.world.chunks.at(chunk_x, chunk_z);
+    let chunks = arena.layout.chunks();
+    for (chunk_x, chunk_z) in &chunks {
+        let chunk = arena.world.chunks.at(*chunk_x, *chunk_z);
         chunk.set_force_loaded(true);
         if let Err(error) = chunk.get_state(true).await {
             tracing::warn!("chunk ({chunk_x}, {chunk_z}) non chargé : {error}");
         }
-        placed += arena.place_chunk(chunk_x, chunk_z);
+        placed += arena.place_chunk(*chunk_x, *chunk_z, false);
+    }
+    for (chunk_x, chunk_z) in &chunks {
+        placed += arena.place_chunk(*chunk_x, *chunk_z, true);
     }
     placed
 }
@@ -89,6 +132,14 @@ mod tests {
             kind,
             reason: reason.to_owned(),
         }
+    }
+
+    #[test]
+    fn a_prebuilt_world_name_without_namespace_gets_the_server_one() {
+        assert_eq!(prebuilt_world_id("dac"), "rspigot:dac");
+        assert_eq!(prebuilt_world_id("minecraft:the_end"), "minecraft:the_end");
+        assert!(is_default_world("minecraft:overworld"));
+        assert!(!is_default_world("deacoudre"));
     }
 
     #[test]

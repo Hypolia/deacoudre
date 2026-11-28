@@ -73,7 +73,7 @@ mod tests {
     }
 
     fn on_platform() -> Position {
-        pos(0.5, 80.0, -4.5)
+        pos(0.5, 90.0, -4.5)
     }
 
     fn jumping(id: Uuid) -> GameSnapshot {
@@ -193,7 +193,7 @@ mod tests {
             &jumping(id),
             id,
             on_platform(),
-            pos(0.5, 80.0, -4.5),
+            pos(0.5, 90.0, -4.5),
         );
         assert!(events.is_empty());
     }
