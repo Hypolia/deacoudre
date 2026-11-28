@@ -1,8 +1,10 @@
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use deacoudre_domain::TierIndex;
 use rspigot_plugin::{BlockPos, BlockType, Position, Rotation};
 
+use super::decor::{Canvas, Placed, Village};
 use super::settings::{ArenaSettings, SpotSetting};
 
 const CHUNK_SIZE: i32 = 16;
@@ -12,13 +14,19 @@ const WALL_HEIGHT: i32 = 2;
 #[derive(Debug, Clone)]
 pub struct Layout {
     settings: ArenaSettings,
+    blocks: Arc<Vec<Placed>>,
 }
 
 impl Layout {
     pub fn new(mut settings: ArenaSettings) -> Self {
         settings.deck_width = settings.deck_width.max(1);
         settings.water_depth = settings.water_depth.max(1);
-        Self { settings }
+        let mut layout = Self {
+            settings,
+            blocks: Arc::new(Vec::new()),
+        };
+        layout.blocks = Arc::new(layout.draw());
+        layout
     }
 
     pub const fn settings(&self) -> &ArenaSettings {
@@ -101,15 +109,25 @@ impl Layout {
     }
 
     pub fn waiting_room(&self) -> (Position, Rotation) {
-        self.settings
-            .waiting_room
-            .map_or_else(|| (self.deck_spawn(), Rotation::default()), spot)
+        self.settings.waiting_room.map_or_else(
+            || {
+                self.village().map_or_else(
+                    || (self.deck_spawn(), Rotation::default()),
+                    |village| village.waiting_room(),
+                )
+            },
+            spot,
+        )
     }
 
     pub fn stands(&self) -> (Position, Rotation) {
-        self.settings
-            .stands
-            .map_or_else(|| self.waiting_room(), spot)
+        self.settings.stands.map_or_else(
+            || {
+                self.village()
+                    .map_or_else(|| self.waiting_room(), |village| village.stands())
+            },
+            spot,
+        )
     }
 
     fn deck_spawn(&self) -> Position {
@@ -139,29 +157,57 @@ impl Layout {
             && z <= self.max_z() + 1
     }
 
-    pub fn blocks(&self) -> Vec<(BlockPos, BlockType)> {
+    pub fn village(&self) -> Option<Village> {
+        let top = self
+            .settings
+            .tiers
+            .iter()
+            .map(|tier| i32::try_from(tier.height).unwrap_or(i32::MAX))
+            .max()
+            .unwrap_or(0);
+        (self.settings.village && !self.settings.prebuilt).then(|| Village {
+            min_x: self.min_x(),
+            max_x: self.max_x(),
+            min_z: self.min_z(),
+            max_z: self.max_z(),
+            ground: self.y_water() + 1,
+            tower_top: self.y_water() + top + 2,
+        })
+    }
+
+    pub fn blocks(&self) -> &[Placed] {
+        &self.blocks
+    }
+
+    fn draw(&self) -> Vec<Placed> {
         if self.settings.prebuilt {
             return Vec::new();
         }
-        let mut blocks = Vec::new();
-        self.push_pool(&mut blocks);
-        self.push_ring(&mut blocks);
-        self.push_deck(&mut blocks);
-        self.push_platforms(&mut blocks);
-        blocks
+        let mut canvas = Canvas::default();
+        let village = self.village();
+        if let Some(village) = village {
+            village.draw(&mut canvas);
+        } else {
+            self.push_deck(&mut canvas);
+        }
+        self.push_pool(&mut canvas);
+        self.push_ring(&mut canvas, village.is_some());
+        self.push_platforms(&mut canvas, village.is_some());
+        canvas.connect();
+        canvas.into_placed()
     }
 
-    fn push_pool(&self, blocks: &mut Vec<(BlockPos, BlockType)>) {
+    fn push_pool(&self, canvas: &mut Canvas) {
         let floor = self.floor_y();
         for (x, z) in self.pool_columns() {
-            blocks.push((BlockPos { x, y: floor, z }, BlockType::StoneBricks));
+            canvas.put(x, floor, z, BlockType::StoneBricks);
             for y in floor + 1..=self.y_water() {
-                blocks.push((BlockPos { x, y, z }, BlockType::Water));
+                canvas.put(x, y, z, BlockType::Water);
             }
         }
     }
 
-    fn push_ring(&self, blocks: &mut Vec<(BlockPos, BlockType)>) {
+    fn push_ring(&self, canvas: &mut Canvas, village: bool) {
         let floor = self.floor_y();
         let deck = self.y_water() + 1;
         for x in self.min_x() - 1..=self.max_x() + 1 {
@@ -170,52 +216,71 @@ impl Layout {
                     continue;
                 }
                 for y in floor..=deck {
-                    blocks.push((BlockPos { x, y, z }, BlockType::StoneBricks));
+                    canvas.put(x, y, z, BlockType::StoneBricks);
                 }
-                for y in deck + 1..=deck + WALL_HEIGHT {
-                    blocks.push((BlockPos { x, y, z }, BlockType::Glass));
+                if village {
+                    canvas.put(x, deck + 1, z, BlockType::OakFence);
+                } else {
+                    for y in deck + 1..=deck + WALL_HEIGHT {
+                        canvas.put(x, y, z, BlockType::Glass);
+                    }
                 }
             }
         }
     }
 
-    fn push_deck(&self, blocks: &mut Vec<(BlockPos, BlockType)>) {
+    fn push_deck(&self, canvas: &mut Canvas) {
         let reach = 1 + self.settings.deck_width;
         let y = self.y_water() + 1;
         for x in self.min_x() - reach..=self.max_x() + reach {
             for z in self.min_z() - reach..=self.max_z() + reach {
                 if !self.in_ring(x, z) {
-                    blocks.push((BlockPos { x, y, z }, BlockType::SmoothStone));
+                    canvas.put(x, y, z, BlockType::SmoothStone);
                 }
             }
         }
     }
 
-    fn push_platforms(&self, blocks: &mut Vec<(BlockPos, BlockType)>) {
+    fn push_platforms(&self, canvas: &mut Canvas, village: bool) {
         let z0 = self.min_z() - 1;
+        let cx = self.center_x();
+        let floor = if village {
+            BlockType::SprucePlanks
+        } else {
+            BlockType::QuartzBlock
+        };
         for tier in &self.settings.tiers {
             let y = self.y_water() + i32::try_from(tier.height).unwrap_or(i32::MAX);
-            for x in self.center_x() - PLATFORM_HALF..=self.center_x() + PLATFORM_HALF {
+            for x in cx - PLATFORM_HALF..=cx + PLATFORM_HALF {
                 for z in z0 - PLATFORM_HALF..=z0 + PLATFORM_HALF {
-                    blocks.push((BlockPos { x, y, z }, BlockType::QuartzBlock));
+                    canvas.put(x, y, z, floor);
+                }
+            }
+            if village {
+                for x in [cx - PLATFORM_HALF - 1, cx + PLATFORM_HALF + 1] {
+                    for z in z0 - PLATFORM_HALF..=z0 + PLATFORM_HALF {
+                        canvas.put(x, y + 1, z, BlockType::SpruceFence);
+                    }
                 }
             }
         }
     }
 
-    pub fn blocks_in_chunk(&self, chunk_x: i32, chunk_z: i32) -> Vec<(BlockPos, BlockType)> {
-        self.blocks()
-            .into_iter()
-            .filter(|(pos, _)| {
-                pos.x.div_euclid(CHUNK_SIZE) == chunk_x && pos.z.div_euclid(CHUNK_SIZE) == chunk_z
+    pub fn blocks_in_chunk(&self, chunk_x: i32, chunk_z: i32) -> Vec<Placed> {
+        self.blocks
+            .iter()
+            .filter(|block| {
+                block.pos.x.div_euclid(CHUNK_SIZE) == chunk_x
+                    && block.pos.z.div_euclid(CHUNK_SIZE) == chunk_z
             })
+            .cloned()
             .collect()
     }
 
     pub fn chunks(&self) -> BTreeSet<(i32, i32)> {
-        self.blocks()
+        self.blocks
             .iter()
-            .map(|(pos, _)| (pos.x, pos.z))
+            .map(|block| (block.pos.x, block.pos.z))
             .chain(self.pool_columns())
             .map(|(x, z)| (x.div_euclid(CHUNK_SIZE), z.div_euclid(CHUNK_SIZE)))
             .collect()
@@ -242,16 +307,52 @@ mod tests {
 
     use super::*;
 
+    fn plain() -> ArenaSettings {
+        ArenaSettings {
+            village: false,
+            ..ArenaSettings::default()
+        }
+    }
+
     fn layout() -> Layout {
-        Layout::new(ArenaSettings::default())
+        Layout::new(plain())
     }
 
     fn map(layout: &Layout) -> HashMap<(i32, i32, i32), BlockType> {
         layout
             .blocks()
-            .into_iter()
-            .map(|(pos, kind)| ((pos.x, pos.y, pos.z), kind))
+            .iter()
+            .map(|block| ((block.pos.x, block.pos.y, block.pos.z), block.kind))
             .collect()
+    }
+
+    fn village() -> Layout {
+        Layout::new(ArenaSettings::default())
+    }
+
+    #[test]
+    fn the_village_closes_the_pool_with_a_fence() {
+        let blocks = map(&village());
+        assert_eq!(blocks[&(-5, 66, 0)], BlockType::OakFence);
+        assert_eq!(blocks[&(0, 64, 0)], BlockType::Water);
+        assert!(!blocks.contains_key(&(0, 65, 0)));
+        assert!(!blocks.contains_key(&(0, 66, 0)));
+    }
+
+    #[test]
+    fn the_village_platforms_are_wooden_with_side_rails() {
+        let blocks = map(&village());
+        assert_eq!(blocks[&(0, 79, -5)], BlockType::SprucePlanks);
+        assert_eq!(blocks[&(-2, 80, -5)], BlockType::SpruceFence);
+        assert_eq!(blocks[&(2, 80, -4)], BlockType::SpruceFence);
+        assert!(!blocks.contains_key(&(0, 80, -3)));
+    }
+
+    #[test]
+    fn the_village_moves_waiting_and_watching_into_its_buildings() {
+        let layout = village();
+        assert_eq!(layout.waiting_room().0.z, 16.5);
+        assert_eq!(layout.stands().0.x, 15.5);
     }
 
     #[test]
@@ -345,7 +446,7 @@ mod tests {
 
     #[test]
     fn a_custom_pool_moves_the_platforms_with_it() {
-        let mut settings = ArenaSettings::default();
+        let mut settings = plain();
         settings.pool.min.x = 10;
         settings.pool.max.x = 14;
         settings.pool.min.z = 20;
@@ -356,7 +457,7 @@ mod tests {
     }
 
     fn prebuilt() -> Layout {
-        let mut settings = ArenaSettings::default();
+        let mut settings = plain();
         settings.prebuilt = true;
         settings.waiting_room = Some(SpotSetting {
             x: 0.5,
@@ -427,7 +528,7 @@ mod tests {
     fn negative_coordinates_land_in_the_right_chunk() {
         let layout = layout();
         let chunk = layout.blocks_in_chunk(-1, -1);
-        assert!(chunk.iter().all(|(pos, _)| pos.x < 0 && pos.z < 0));
+        assert!(chunk.iter().all(|block| block.pos.x < 0 && block.pos.z < 0));
         assert!(!chunk.is_empty());
     }
 }

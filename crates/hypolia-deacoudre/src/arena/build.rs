@@ -89,8 +89,13 @@ impl Arena {
 
     pub fn place_chunk(&self, chunk_x: i32, chunk_z: i32) -> usize {
         let blocks = self.layout.blocks_in_chunk(chunk_x, chunk_z);
-        for (pos, kind) in &blocks {
-            self.world.block(*pos).set(*kind);
+        for block in &blocks {
+            let target = self.world.block(block.pos);
+            if block.properties.is_empty() {
+                target.set(block.kind);
+            } else {
+                target.set_with(block.kind, &block.properties);
+            }
         }
         blocks.len()
     }

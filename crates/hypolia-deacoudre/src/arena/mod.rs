@@ -1,4 +1,5 @@
 mod build;
+mod decor;
 mod layout;
 mod settings;
 

@@ -92,6 +92,7 @@ fn default_tiers() -> Vec<TierSetting> {
 #[serde(default)]
 pub struct ArenaSettings {
     pub prebuilt: bool,
+    pub village: bool,
     pub world_name: String,
     pub pool: PoolSettings,
     pub y_water: i32,
@@ -111,6 +112,7 @@ impl Default for ArenaSettings {
     fn default() -> Self {
         Self {
             prebuilt: false,
+            village: true,
             world_name: DEFAULT_WORLD_NAME.to_owned(),
             pool: PoolSettings::default(),
             y_water: DEFAULT_Y_WATER,

@@ -475,6 +475,15 @@ struct Rig {
     spy: tokio::task::JoinHandle<Result<(), rspigot_plugin::Error>>,
 }
 
+fn plain_arena() -> PathBuf {
+    let path =
+        std::env::temp_dir().join(format!("deacoudre-e2e-arena-{}.json", std::process::id()));
+    if !path.exists() {
+        std::fs::write(&path, r#"{"village": false}"#).expect("write the e2e arena");
+    }
+    path
+}
+
 fn test_config(orchestrator: Option<std::net::SocketAddr>) -> DeaCoudreConfig {
     DeaCoudreConfig {
         server_id: "deacoudre-e2e".to_owned(),
@@ -482,7 +491,7 @@ fn test_config(orchestrator: Option<std::net::SocketAddr>) -> DeaCoudreConfig {
         orchestrator_token: orchestrator.map(|_| EXPECTED_TOKEN.to_owned()),
         heartbeat_interval: Duration::from_millis(500),
         ephemeral_pod: orchestrator.is_some(),
-        arena_path: PathBuf::from("/nonexistent-e2e-arena.json"),
+        arena_path: plain_arena(),
         min_players: 2,
         max_players: 4,
         rounds: 1,
