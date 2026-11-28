@@ -151,6 +151,12 @@ impl TierIndex {
         (usize::from(next) < tiers.len()).then_some(Self(next))
     }
 
+    /// Palier de numéro `number` (1 pour le premier), s'il existe dans `tiers`.
+    pub fn from_number(number: u8, tiers: &Tiers) -> Option<Self> {
+        let index = number.checked_sub(1)?;
+        (usize::from(index) < tiers.len()).then_some(Self(index))
+    }
+
     /// Numéro affiché au joueur : 1 pour le premier palier.
     pub const fn number(self) -> u8 {
         self.0 + 1

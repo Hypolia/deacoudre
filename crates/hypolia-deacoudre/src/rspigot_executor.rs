@@ -2,12 +2,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use deacoudre_domain::{Column, Effect, MatchResult, PhaseKind, PlayerColor, PlayerId};
+use deacoudre_domain::{Column, Effect, MatchResult, PhaseKind, PlayerColor, PlayerId, TierIndex};
 use futures_util::future::join_all;
 use hypolia_protocol::{MatchReportAck, ServerPhase};
 use rspigot_plugin::{
-    Click, GameMode, InventorySlot, ItemStack, Location, Material, Part, Particle, ParticleBurst,
-    Player, Position, RichMessage, Rotation, SlotItem, Sound, SoundCue, Title, Vector,
+    BlockType, Click, GameMode, InventorySlot, ItemStack, Location, Material, Part, Particle,
+    ParticleBurst, Player, Position, RichMessage, Rotation, SlotItem, Sound, SoundCue, Title,
+    Vector,
 };
 use uuid::Uuid;
 
@@ -23,8 +24,28 @@ use crate::report::{
 use crate::roster::Roster;
 
 pub const OWNER_KEY: &str = "dac:owner";
-pub const TIER_UP_ITEM: Material = Material::Feather;
-pub const TIER_UP_SLOT: InventorySlot = InventorySlot::Hotbar(4);
+pub const TIER_ITEMS: [(Material, u8, &str); 3] = [
+    (Material::LimeDye, 1, "§a"),
+    (Material::YellowDye, 2, "§e"),
+    (Material::RedDye, 3, "§c"),
+];
+const LIFT_STEP: Duration = Duration::from_millis(50);
+
+fn multiplier_label(hundredths: u16) -> String {
+    let whole = hundredths / 100;
+    match hundredths % 100 {
+        0 => whole.to_string(),
+        rest if rest % 10 == 0 => format!("{whole},{}", rest / 10),
+        rest => format!("{whole},{rest:02}"),
+    }
+}
+
+pub fn tier_of_item(material: Material) -> Option<u8> {
+    TIER_ITEMS
+        .iter()
+        .find(|(item, _, _)| *item == material)
+        .map(|(_, number, _)| *number)
+}
 pub const RETURN_REASON: &str = "fin de partie";
 pub const REPORT_WAIT: Duration = Duration::from_secs(125);
 
@@ -139,6 +160,8 @@ pub struct RspigotExecutor {
     reports: Arc<ReportTracker>,
     ephemeral: bool,
     started: AtomicBool,
+    platform: Mutex<Option<(Uuid, i32)>>,
+    lifting: Arc<AtomicBool>,
 }
 
 impl RspigotExecutor {
@@ -160,7 +183,69 @@ impl RspigotExecutor {
             reports,
             ephemeral,
             started: AtomicBool::new(false),
+            platform: Mutex::new(None),
+            lifting: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    pub fn lifting(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.lifting)
+    }
+
+    fn set_platform(&self, y: i32, present: bool) {
+        for block in self.arena.layout.platform_blocks(y) {
+            let target = self.arena.world.block(block.pos);
+            if !present {
+                target.set(BlockType::Air);
+            } else if block.properties.is_empty() {
+                target.set(block.kind);
+            } else {
+                target.set_with(block.kind, &block.properties);
+            }
+        }
+    }
+
+    async fn place_on_tier(&self, player: &Player, tier: TierIndex) {
+        let target = self.arena.layout.platform_y(tier);
+        let (spot, rotation) = self.arena.layout.tier_spot(tier);
+        let previous = self
+            .platform
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .replace((player.uuid, target));
+        match previous {
+            Some((owner, from)) if owner == player.uuid => {
+                self.lift(player, from, target, spot, rotation).await;
+            }
+            other => {
+                if let Some((_, from)) = other {
+                    self.set_platform(from, false);
+                }
+                self.set_platform(target, true);
+                self.teleport(player, spot, rotation).await;
+            }
+        }
+    }
+
+    async fn lift(&self, player: &Player, from: i32, to: i32, spot: Position, rotation: Rotation) {
+        self.lifting.store(true, Ordering::Relaxed);
+        let step = (to - from).signum();
+        let mut y = from;
+        while y != to {
+            let next = y + step;
+            self.set_platform(next, true);
+            let position = Position {
+                y: f64::from(next + 1),
+                ..spot
+            };
+            self.teleport(player, position, rotation).await;
+            self.set_platform(y, false);
+            self.set_platform(next, true);
+            y = next;
+            tokio::time::sleep(LIFT_STEP).await;
+        }
+        self.teleport(player, spot, rotation).await;
+        self.lifting.store(false, Ordering::Relaxed);
     }
 
     fn resting_spot(&self) -> (Position, Rotation) {
@@ -247,12 +332,23 @@ impl RspigotExecutor {
         }
     }
 
-    fn give_jump_items(player: &Player) {
+    fn give_jump_items(&self, player: &Player) {
         player.inventory.clear();
-        player.inventory.set(SlotItem::new(
-            TIER_UP_SLOT,
-            Some(ItemStack::new(TIER_UP_ITEM, 1).name("§bMonter d'un palier §7(clic droit)")),
-        ));
+        let tiers = &self.arena.layout.settings().tiers;
+        for (slot, (item, number, color)) in (3u8..).zip(TIER_ITEMS) {
+            let Some(tier) = tiers.get(usize::from(number - 1)) else {
+                continue;
+            };
+            let name = format!(
+                "{color}Niveau {number} §7· {} blocs · ×{}",
+                tier.height,
+                multiplier_label(tier.multiplier)
+            );
+            player.inventory.set(SlotItem::new(
+                InventorySlot::Hotbar(slot),
+                Some(ItemStack::new(item, 1).name(&name)),
+            ));
+        }
     }
 
     fn submit_report(&self, result: &MatchResult) {
@@ -343,13 +439,12 @@ impl Executor for RspigotExecutor {
             }
             Effect::PlaceOnTier { player, tier } => {
                 if let Some(player) = self.roster.get(player.0) {
-                    let (position, rotation) = self.arena.layout.tier_spot(tier);
-                    self.teleport(&player, position, rotation).await;
+                    self.place_on_tier(&player, tier).await;
                 }
             }
             Effect::GiveJumpItems(PlayerId(uuid)) => {
                 if let Some(player) = self.roster.get(uuid) {
-                    Self::give_jump_items(&player);
+                    self.give_jump_items(&player);
                 }
             }
             Effect::ClearItems(PlayerId(uuid)) => {

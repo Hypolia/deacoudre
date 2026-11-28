@@ -753,3 +753,76 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn a_jumper_picks_any_tier_while_preparing() {
+    let (mut game, _) = started(3);
+    let first = jumper(&game);
+    to_prepare(&mut game);
+    let tiers = game.rules().tiers.clone();
+    let third = TierIndex::from_number(3, &tiers).unwrap();
+    let effects = game.handle(Event::ChooseTier {
+        player: first,
+        tier: third,
+    });
+    assert!(effects.contains(&Effect::PlaceOnTier {
+        player: first,
+        tier: third
+    }));
+    assert_eq!(game.jumper(), Some((first, third)));
+    let effects = game.handle(Event::ChooseTier {
+        player: first,
+        tier: TierIndex::FIRST,
+    });
+    assert!(effects.contains(&Effect::PlaceOnTier {
+        player: first,
+        tier: TierIndex::FIRST
+    }));
+    assert!(
+        game.handle(Event::ChooseTier {
+            player: first,
+            tier: TierIndex::FIRST
+        })
+        .is_empty()
+    );
+}
+
+#[test]
+fn only_the_preparing_jumper_picks_a_tier() {
+    let (mut game, _) = started(3);
+    let first = jumper(&game);
+    let tiers = game.rules().tiers.clone();
+    let second = TierIndex::from_number(2, &tiers).unwrap();
+    assert!(
+        game.handle(Event::ChooseTier {
+            player: first,
+            tier: second
+        })
+        .is_empty()
+    );
+    to_prepare(&mut game);
+    let other = (1..=3).map(pid).find(|p| *p != first).unwrap();
+    assert!(
+        game.handle(Event::ChooseTier {
+            player: other,
+            tier: second
+        })
+        .is_empty()
+    );
+    game.handle(Event::LeftPlatform(first));
+    assert!(
+        game.handle(Event::ChooseTier {
+            player: first,
+            tier: second
+        })
+        .is_empty()
+    );
+}
+
+#[test]
+fn tier_numbers_outside_the_rules_do_not_exist() {
+    let tiers = rules().tiers;
+    assert_eq!(TierIndex::from_number(0, &tiers), None);
+    assert_eq!(TierIndex::from_number(4, &tiers), None);
+    assert_eq!(TierIndex::from_number(1, &tiers), Some(TierIndex::FIRST));
+}

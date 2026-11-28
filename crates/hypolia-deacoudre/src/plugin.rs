@@ -1,8 +1,8 @@
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use deacoudre_domain::{Event, Game, PhaseKind, PlayerId};
+use deacoudre_domain::{Event, Game, PhaseKind, PlayerId, TierIndex};
 use hypolia_protocol::{GameKind, JoinQueueRequest, QueueJoinStatus};
 use rspigot_plugin::prelude::*;
 use tokio::task::JoinHandle;
@@ -16,7 +16,7 @@ use crate::listeners::{fall_damage_event, move_events};
 use crate::orchestrator::OrchestratorClient;
 use crate::report::ReportTracker;
 use crate::roster::Roster;
-use crate::rspigot_executor::{RspigotExecutor, TIER_UP_ITEM};
+use crate::rspigot_executor::{RspigotExecutor, tier_of_item};
 
 const ADMIN_PERMISSION: &str = "deacoudre.admin";
 const ACTIONS: [&str; 6] = ["leave", "hub", "up", "version", "forcestart", "stop"];
@@ -24,6 +24,7 @@ pub const SHUTDOWN_REPORT_GRACE: Duration = Duration::from_secs(5);
 
 struct Runtime {
     handle: GameHandle,
+    lifting: Arc<AtomicBool>,
     layout: Layout,
     arena: Arena,
     roster: Arc<Roster>,
@@ -272,6 +273,7 @@ impl DeaCoudrePlugin {
             Arc::clone(&self.reports),
             self.config.ephemeral_pod,
         );
+        let lifting = executor.lifting();
         let rules = self.config.rules(tiers);
         let counter = AtomicU64::new(0);
         let make_game = move || Game::new(rules.clone(), pool.clone(), seed_from(&counter));
@@ -279,6 +281,7 @@ impl DeaCoudrePlugin {
             GameTask::new(make_game(), make_game, executor, self.config.ephemeral_pod);
         let runtime = Runtime {
             handle: handle.clone(),
+            lifting,
             layout: arena.layout.clone(),
             arena,
             roster: Arc::clone(&roster),
@@ -393,6 +396,9 @@ impl DeaCoudrePlugin {
             return;
         };
         let Some(to) = event.to() else { return };
+        if runtime.lifting.load(Ordering::Relaxed) {
+            return;
+        }
         let snapshot = runtime.handle.snapshot();
         let from = event.from().position;
         let uuid = event.player().uuid;
@@ -419,16 +425,29 @@ impl DeaCoudrePlugin {
             event.action(),
             Action::RightClickAir | Action::RightClickBlock
         );
-        if !right_click
-            || event.hand() != Some(EquipmentSlot::Hand)
-            || event.material() != TIER_UP_ITEM
-        {
+        let Some(number) = tier_of_item(event.material()) else {
+            return;
+        };
+        if !right_click || event.hand() != Some(EquipmentSlot::Hand) {
             return;
         }
         event.cancel();
-        if let Some(handle) = self.handle() {
-            handle.send(Event::TierUp(PlayerId(event.player().uuid)));
-        }
+        let Some(runtime) = self.runtime.get() else {
+            return;
+        };
+        let Some(tier) = runtime
+            .layout
+            .settings()
+            .tiers()
+            .ok()
+            .and_then(|tiers| TierIndex::from_number(number, &tiers))
+        else {
+            return;
+        };
+        runtime.handle.send(Event::ChooseTier {
+            player: PlayerId(event.player().uuid),
+            tier,
+        });
     }
 
     async fn on_block_place(&self, event: &mut BlockPlace) {

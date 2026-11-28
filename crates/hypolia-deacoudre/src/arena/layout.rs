@@ -258,7 +258,6 @@ impl Layout {
         }
         self.push_pool(&mut canvas);
         self.push_ring(&mut canvas, scenery);
-        self.push_platforms(&mut canvas, scenery);
         canvas.connect();
         canvas.into_placed()
     }
@@ -307,25 +306,29 @@ impl Layout {
         }
     }
 
-    fn push_platforms(&self, canvas: &mut Canvas, scenery: Option<Scenery>) {
+    pub fn platform_y(&self, tier: TierIndex) -> i32 {
+        self.y_water() + self.tier_height(tier)
+    }
+
+    pub fn platform_blocks(&self, y: i32) -> Vec<Placed> {
+        let scenery = self.scenery();
         let z0 = self.min_z() - 1;
         let cx = self.center_x();
         let floor = scenery.map_or(BlockType::QuartzBlock, Scenery::platform);
-        for tier in &self.settings.tiers {
-            let y = self.y_water() + i32::try_from(tier.height).unwrap_or(i32::MAX);
-            for x in cx - PLATFORM_HALF..=cx + PLATFORM_HALF {
-                for z in z0 - PLATFORM_HALF..=z0 + PLATFORM_HALF {
-                    canvas.put(x, y, z, floor);
-                }
-            }
-            if let Some(scenery) = scenery {
-                for x in [cx - PLATFORM_HALF - 1, cx + PLATFORM_HALF + 1] {
-                    for z in z0 - PLATFORM_HALF..=z0 + PLATFORM_HALF {
-                        canvas.put(x, y + 1, z, scenery.platform_rail());
-                    }
-                }
+        let rail = scenery.map_or(BlockType::IronBars, Scenery::platform_rail);
+        let mut canvas = Canvas::default();
+        for x in cx - PLATFORM_HALF..=cx + PLATFORM_HALF {
+            for z in z0 - PLATFORM_HALF..=z0 + PLATFORM_HALF {
+                canvas.put(x, y, z, floor);
             }
         }
+        for x in [cx - PLATFORM_HALF - 1, cx + PLATFORM_HALF + 1] {
+            for z in z0 - PLATFORM_HALF..=z0 + PLATFORM_HALF {
+                canvas.put(x, y + 1, z, rail);
+            }
+        }
+        canvas.connect();
+        canvas.into_placed()
     }
 
     pub fn blocks_in_chunk(&self, chunk_x: i32, chunk_z: i32) -> Vec<Placed> {
@@ -401,7 +404,7 @@ mod tests {
         assert!(matches!(layout.scenery(), Some(Scenery::Amphitheatre(_))));
         let blocks = map(&layout);
         assert_eq!(blocks[&(0, 66, -5)], BlockType::IronBars);
-        assert_eq!(blocks[&(0, 79, -5)], BlockType::PolishedAndesite);
+        assert!(!blocks.contains_key(&(0, 79, -5)));
         assert_eq!(layout.stands().0.y, 76.0);
         assert_eq!(layout.waiting_room().0.z, 16.5);
     }
@@ -416,12 +419,15 @@ mod tests {
     }
 
     #[test]
-    fn the_village_platforms_are_wooden_with_side_rails() {
-        let blocks = map(&village());
-        assert_eq!(blocks[&(0, 79, -5)], BlockType::SprucePlanks);
-        assert_eq!(blocks[&(-2, 80, -5)], BlockType::SpruceFence);
-        assert_eq!(blocks[&(2, 80, -4)], BlockType::SpruceFence);
-        assert!(!blocks.contains_key(&(0, 80, -3)));
+    fn the_village_platform_is_wooden_with_fences() {
+        let layout = village();
+        let kinds: Vec<BlockType> = layout
+            .platform_blocks(89)
+            .into_iter()
+            .map(|block| block.kind)
+            .collect();
+        assert!(kinds.contains(&BlockType::SprucePlanks));
+        assert!(kinds.contains(&BlockType::SpruceFence));
     }
 
     #[test]
@@ -480,20 +486,32 @@ mod tests {
     }
 
     #[test]
-    fn each_tier_has_a_three_by_three_platform_above_the_north_border() {
+    fn no_platform_is_built_in_advance() {
         let blocks = map(&layout());
         for height in [15, 25, 35] {
-            for x in -1..=1 {
-                for z in -6..=-4 {
-                    assert_eq!(
-                        blocks[&(x, 64 + height, z)],
-                        BlockType::QuartzBlock,
-                        "h{height} ({x},{z})"
-                    );
-                }
-            }
-            assert!(!blocks.contains_key(&(2, 64 + height, -5)));
+            assert!(!blocks.contains_key(&(0, 64 + height, -5)));
         }
+    }
+
+    #[test]
+    fn the_platform_is_three_by_three_above_the_north_border_with_rails() {
+        let layout = layout();
+        let y = layout.platform_y(TierIndex::FIRST);
+        assert_eq!(y, 79);
+        let blocks: HashMap<(i32, i32, i32), BlockType> = layout
+            .platform_blocks(y)
+            .into_iter()
+            .map(|block| ((block.pos.x, block.pos.y, block.pos.z), block.kind))
+            .collect();
+        for x in -1..=1 {
+            for z in -6..=-4 {
+                assert_eq!(blocks[&(x, 79, z)], BlockType::QuartzBlock, "({x},{z})");
+            }
+        }
+        assert_eq!(blocks[&(-2, 80, -5)], BlockType::IronBars);
+        assert_eq!(blocks[&(2, 80, -4)], BlockType::IronBars);
+        assert!(!blocks.contains_key(&(0, 80, -3)));
+        assert_eq!(blocks.len(), 15);
     }
 
     #[test]

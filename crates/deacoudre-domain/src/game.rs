@@ -61,6 +61,10 @@ pub enum Event {
     ForceStart,
     Stop,
     TierUp(PlayerId),
+    ChooseTier {
+        player: PlayerId,
+        tier: TierIndex,
+    },
     LeftPlatform(PlayerId),
     /// Pieds passés sous `y_water + 1`. `None` = hors du bassin.
     Impact {
@@ -163,7 +167,15 @@ impl Game {
                 Phase::Playing(_) => self.end_game(&mut out),
                 Phase::Waiting | Phase::Ended(_) => {}
             },
-            Event::TierUp(player) => self.tier_up(&mut out, player),
+            Event::TierUp(player) => {
+                if let Some(next) = self
+                    .jump_of(player)
+                    .and_then(|jump| jump.tier.next(&self.rules.tiers))
+                {
+                    self.choose_tier(&mut out, player, next);
+                }
+            }
+            Event::ChooseTier { player, tier } => self.choose_tier(&mut out, player, tier),
             Event::LeftPlatform(player) => {
                 if let Some(jump) = self.jump_of(player)
                     && matches!(jump.stage, Stage::Prepare(_))
@@ -446,22 +458,22 @@ impl Game {
         out.push(self.prepare_tick(jump, prepare));
     }
 
-    fn tier_up(&mut self, out: &mut Vec<Effect>, player: PlayerId) {
+    fn choose_tier(&mut self, out: &mut Vec<Effect>, player: PlayerId, tier: TierIndex) {
         let Some(jump) = self.jump_of(player) else {
             return;
         };
         let Stage::Prepare(remaining) = jump.stage else {
             return;
         };
-        let Some(next) = jump.tier.next(&self.rules.tiers) else {
+        if jump.tier == tier || usize::from(tier.number()) > self.rules.tiers.len() {
             return;
-        };
+        }
         let Phase::Playing(play) = &mut self.phase else {
             return;
         };
-        play.jump.tier = next;
+        play.jump.tier = tier;
         let jump = play.jump;
-        out.push(Effect::PlaceOnTier { player, tier: next });
+        out.push(Effect::PlaceOnTier { player, tier });
         out.push(self.prepare_tick(jump, remaining));
     }
 

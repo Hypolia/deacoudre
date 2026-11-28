@@ -27,6 +27,7 @@ const BOX_DEPTH: i32 = 7;
 const BOX_HEIGHT: i32 = 6;
 const RUIN_FROM: f64 = -2.9;
 const RUIN_TO: f64 = -2.1;
+const BRAZIER_EVERY: f64 = 8.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Zone {
@@ -197,7 +198,10 @@ impl Amphitheatre {
                 Zone::Seat(row) => self.seat(canvas, x, z, row),
                 Zone::Corridor => self.corridor(canvas, x, z),
                 Zone::Facade => self.facade(canvas, x, z),
-                Zone::Apron => self.apron(canvas, x, z),
+                Zone::Apron => {
+                    self.apron(canvas, x, z);
+                    self.hanging(canvas, x, z);
+                }
                 Zone::Lawn => Self::lawn(canvas, x, z, self.ground),
                 Zone::Edge => {
                     Self::lawn(canvas, x, z, self.ground);
@@ -224,10 +228,23 @@ impl Amphitheatre {
     }
 
     fn arena_floor(&self, canvas: &mut Canvas, x: i32, z: i32) {
-        let kind = match noise(x, z, 43) % 6 {
-            0 => BlockType::Sandstone,
-            1 => BlockType::CutSandstone,
-            _ => BlockType::SmoothSandstone,
+        let radius = self.radius(x, z);
+        let sector = (self.angle(x, z) / TAU * AISLES).floor() as i32;
+        let kind = if (7.2..8.0).contains(&radius) || (11.2..12.0).contains(&radius) {
+            BlockType::RedTerracotta
+        } else if (8.0..11.2).contains(&radius) {
+            if sector.rem_euclid(2) == 0 {
+                BlockType::SmoothSandstone
+            } else {
+                BlockType::CutSandstone
+            }
+        } else if radius >= 12.0 {
+            BlockType::ChiseledSandstone
+        } else {
+            match noise(x, z, 43) % 6 {
+                0 => BlockType::Sandstone,
+                _ => BlockType::SmoothSandstone,
+            }
         };
         canvas.put(x, self.ground, z, kind);
         canvas.put(x, self.ground - 1, z, BlockType::Sandstone);
@@ -238,8 +255,21 @@ impl Amphitheatre {
         for y in g..g + PODIUM_HEIGHT {
             canvas.put(x, y, z, BlockType::PolishedAndesite);
         }
-        canvas.put(x, g + PODIUM_HEIGHT, z, BlockType::SmoothStone);
-        canvas.put(x, g + PODIUM_HEIGHT + 1, z, BlockType::IronBars);
+        let along = (self.angle(x, z) * ARENA).rem_euclid(BRAZIER_EVERY);
+        if along < 1.0 {
+            canvas.put(x, g + PODIUM_HEIGHT, z, BlockType::ChiseledStoneBricks);
+            canvas.put(x, g + PODIUM_HEIGHT + 1, z, BlockType::PolishedAndesite);
+            canvas.put_with(
+                x,
+                g + PODIUM_HEIGHT + 2,
+                z,
+                BlockType::Campfire,
+                &[("lit", "true"), ("signal_fire", "false")],
+            );
+        } else {
+            canvas.put(x, g + PODIUM_HEIGHT, z, BlockType::SmoothStone);
+            canvas.put(x, g + PODIUM_HEIGHT + 1, z, BlockType::IronBars);
+        }
     }
 
     fn in_aisle(&self, x: i32, z: i32) -> bool {
@@ -251,12 +281,26 @@ impl Amphitheatre {
     fn seat(&self, canvas: &mut Canvas, x: i32, z: i32, row: i32) {
         let height = self.seat_height(row);
         let last = row == ROWS - 1;
-        let bottom = if last { self.ground } else { height - 1 };
+        let bottom = if last {
+            self.ground
+        } else {
+            self.ground + PODIUM_HEIGHT
+        };
         for y in bottom..height {
             canvas.put(x, y, z, Self::weathered(x, y, z));
         }
         if Self::is_walkway(row) {
             canvas.put(x, height, z, BlockType::PolishedAndesite);
+            let odd_aisle = (self.angle(x, z) / TAU * AISLES).round() as i32 % 2 != 0;
+            if row == LOWER_ROWS + WALKWAY_ROWS - 1 && self.in_aisle(x, z) && odd_aisle {
+                canvas.put_with(
+                    x,
+                    height + 1,
+                    z,
+                    BlockType::Lantern,
+                    &[("hanging", "false")],
+                );
+            }
         } else if self.in_aisle(x, z) {
             canvas.put(x, height, z, BlockType::SmoothStone);
         } else {
@@ -331,7 +375,56 @@ impl Amphitheatre {
                 BlockType::SmoothStoneSlab,
                 &[("type", "bottom")],
             );
+            self.flag(canvas, x, z, top);
         }
+    }
+
+    fn bay_of(&self, x: i32, z: i32) -> (i32, bool) {
+        let along = self.angle(x, z) * outer();
+        (along.div_euclid(BAY) as i32, along.rem_euclid(BAY) < PILLAR)
+    }
+
+    fn hanging(&self, canvas: &mut Canvas, x: i32, z: i32) {
+        if self.radius(x, z) >= outer() + 1.0 {
+            return;
+        }
+        let (bay, pillar) = self.bay_of(x, z);
+        if !pillar
+            || bay.rem_euclid(3) != 0
+            || self.facade_top(x, z) < self.ground + STOREYS * STOREY
+        {
+            return;
+        }
+        let top = self.ground + STOREYS * STOREY + 1;
+        for y in top - 7..=top {
+            let kind = if y == top - 7 {
+                BlockType::YellowWool
+            } else {
+                BlockType::RedWool
+            };
+            canvas.put(x, y, z, kind);
+        }
+    }
+
+    fn flag(&self, canvas: &mut Canvas, x: i32, z: i32, top: i32) {
+        let (bay, pillar) = self.bay_of(x, z);
+        if !pillar || bay.rem_euclid(3) != 1 {
+            return;
+        }
+        canvas.fill((x, top + 2, z), (x, top + 4, z), BlockType::OakFence);
+        let rotation = match self.outward(x, z) {
+            Facing::South => "0",
+            Facing::West => "4",
+            Facing::North => "8",
+            Facing::East => "12",
+        };
+        canvas.put_with(
+            x,
+            top + 5,
+            z,
+            BlockType::RedBanner,
+            &[("rotation", rotation)],
+        );
     }
 
     fn apron(&self, canvas: &mut Canvas, x: i32, z: i32) {
@@ -361,22 +454,26 @@ impl Amphitheatre {
                     canvas.clear(x, y, z);
                 }
                 canvas.put(x, floor, z, BlockType::PolishedAndesite);
-                canvas.put(x, roof, z, BlockType::PolishedAndesite);
                 let side = x == cx - BOX_HALF || x == cx + BOX_HALF;
-                let wall = side || z == front || z == back;
-                if !wall {
-                    continue;
-                }
-                for y in floor + 1..roof {
-                    let corner = side && (z == front || z == back);
-                    let kind = if corner {
-                        BlockType::ChiseledStoneBricks
-                    } else if z == front && y > floor + 1 {
-                        BlockType::GlassPane
-                    } else {
-                        Self::weathered(x, y, z)
-                    };
-                    canvas.put(x, y, z, kind);
+                let edge = side || z == front || z == back;
+                let trim = if edge && (x + z) % 2 == 0 {
+                    BlockType::YellowWool
+                } else {
+                    BlockType::RedWool
+                };
+                canvas.put(x, roof, z, trim);
+                let column = side && (z == front || z == back);
+                if column {
+                    for y in floor + 1..roof {
+                        let kind = if y == roof - 1 {
+                            BlockType::ChiseledStoneBricks
+                        } else {
+                            BlockType::PolishedAndesite
+                        };
+                        canvas.put(x, y, z, kind);
+                    }
+                } else if z == front {
+                    canvas.put(x, floor + 1, z, BlockType::IronBars);
                 }
             }
         }
@@ -509,7 +606,7 @@ mod tests {
     }
 
     #[test]
-    fn the_waiting_room_is_a_closed_box_facing_the_arena() {
+    fn the_waiting_room_is_an_open_tribune_under_a_canopy() {
         let canvas = drawn();
         let (spot, rotation) = amphitheatre().waiting_room();
         let (x, y, z) = (spot.x.floor() as i32, spot.y as i32, spot.z.floor() as i32);
@@ -518,24 +615,29 @@ mod tests {
             Some(BlockType::PolishedAndesite)
         );
         assert!(canvas.is_free(x, y, z) && canvas.is_free(x, y + 1, z));
+        assert_eq!(canvas.kind_at(x, y + 5, z), Some(BlockType::RedWool));
         assert_eq!(rotation.yaw, 180.0);
         let front = amphitheatre().box_front();
-        assert_eq!(canvas.kind_at(0, y + 1, front), Some(BlockType::GlassPane));
-        for x in -BOX_HALF..=BOX_HALF {
-            for z in [front, front + BOX_DEPTH - 1] {
-                for dy in 0..2 {
-                    assert!(
-                        !canvas.is_free(x, y + dy, z),
-                        "hole at ({x},{},{z})",
-                        y + dy
-                    );
-                }
-            }
-        }
-        for z in front..front + BOX_DEPTH {
-            for x in [-BOX_HALF, BOX_HALF] {
-                assert!(!canvas.is_free(x, y, z) && !canvas.is_free(x, y + 1, z));
-            }
+        assert_eq!(canvas.kind_at(0, y, front), Some(BlockType::IronBars));
+        assert!(canvas.is_free(BOX_HALF, y, front + 3));
+        assert!(canvas.is_free(-BOX_HALF, y + 1, front + 3));
+    }
+
+    #[test]
+    fn braziers_burn_along_the_podium() {
+        let canvas = drawn();
+        let fires = (-20..=20)
+            .flat_map(|x| (-20..=20).map(move |z| (x, z)))
+            .filter(|(x, z)| canvas.kind_at(*x, 70, *z) == Some(BlockType::Campfire))
+            .count();
+        assert!(fires >= 8, "{fires} braziers");
+    }
+
+    #[test]
+    fn the_cavea_has_no_hollow_under_its_seats() {
+        let canvas = drawn();
+        for y in 68..75 {
+            assert!(!canvas.is_free(-5, y, 14 + (y - 68)), "hole at y {y}");
         }
     }
 
