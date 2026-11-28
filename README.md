@@ -36,3 +36,14 @@ Optionnel : `ORCHESTRATOR_URL=http://127.0.0.1:8080` et `SERVER_ID=deacoudre-1` 
 En jeu : `/dac leave|hub|up|version`, `/rejouer`, et pour les admins (`deacoudre.admin`) `/dac forcestart|stop`.
 
 Contrat du sidecar et variables d'environnement : [`docs/PLUGIN_CONTRACT.md`](./docs/PLUGIN_CONTRACT.md).
+
+## Limites du SDK rspigot et contournements
+
+| Manque | Contournement |
+|---|---|
+| `BlockFromTo` ne donne pas le monde | Annulé partout : un pod n'héberge qu'une arène. |
+| Pas de filtre d'arène sur `EntityDamage` | Tous les dégâts des joueurs sont annulés : personne ne meurt dans ce jeu. |
+| `RSPIGOT_PLUGIN_NAME` n'est pas lu par le SDK | Le nom vient de `CARGO_PKG_NAME` (`hypolia-deacoudre`). |
+| Atterrir sur un bloc ne produit pas d'événement d'impact dédié | Un atterrissage hors de l'eau déclenche une chute, signalée par `EntityDamage` (cause `Fall`) puis annulée : c'est un raté. |
+
+`PlayerBucketEmpty`, `PlayerBucketFill` et `FoodLevelChange` sont annulés mais pas couverts par le test d'intégration : le serveur de test ne sait pas mettre un seau dans la main d'un joueur.

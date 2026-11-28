@@ -1,0 +1,16 @@
+{
+  "world_name": "deacoudre",
+  "pool": {
+    "min": { "x": -4, "z": -4 },
+    "max": { "x": 4, "z": 4 }
+  },
+  "y_water": 64,
+  "water_depth": 2,
+  "tiers": [
+    { "height": 15, "multiplier": 100 },
+    { "height": 25, "multiplier": 150 },
+    { "height": 35, "multiplier": 200 }
+  ],
+  "platform_radius": 3.0,
+  "deck_width": 4
+}

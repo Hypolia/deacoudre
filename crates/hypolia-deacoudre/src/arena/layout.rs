@@ -1,0 +1,337 @@
+use std::collections::BTreeSet;
+
+use deacoudre_domain::TierIndex;
+use rspigot_plugin::{BlockPos, BlockType, Position};
+
+use super::settings::ArenaSettings;
+
+const CHUNK_SIZE: i32 = 16;
+const PLATFORM_HALF: i32 = 1;
+const WALL_HEIGHT: i32 = 2;
+
+#[derive(Debug, Clone)]
+pub struct Layout {
+    settings: ArenaSettings,
+}
+
+impl Layout {
+    pub fn new(mut settings: ArenaSettings) -> Self {
+        settings.deck_width = settings.deck_width.max(1);
+        settings.water_depth = settings.water_depth.max(1);
+        Self { settings }
+    }
+
+    pub const fn settings(&self) -> &ArenaSettings {
+        &self.settings
+    }
+
+    pub const fn y_water(&self) -> i32 {
+        self.settings.y_water
+    }
+
+    pub const fn min_x(&self) -> i32 {
+        self.settings.pool.min.x
+    }
+
+    pub const fn max_x(&self) -> i32 {
+        self.settings.pool.max.x
+    }
+
+    pub const fn min_z(&self) -> i32 {
+        self.settings.pool.min.z
+    }
+
+    pub const fn max_z(&self) -> i32 {
+        self.settings.pool.max.z
+    }
+
+    pub const fn in_pool(&self, x: i32, z: i32) -> bool {
+        x >= self.min_x() && x <= self.max_x() && z >= self.min_z() && z <= self.max_z()
+    }
+
+    pub fn pool_columns(&self) -> impl Iterator<Item = (i32, i32)> + '_ {
+        (self.min_x()..=self.max_x())
+            .flat_map(move |x| (self.min_z()..=self.max_z()).map(move |z| (x, z)))
+    }
+
+    pub const fn center_x(&self) -> i32 {
+        self.min_x() + (self.max_x() - self.min_x()) / 2
+    }
+
+    pub fn tier_height(&self, tier: TierIndex) -> i32 {
+        let index = usize::from(tier.number().saturating_sub(1));
+        self.settings
+            .tiers
+            .get(index)
+            .or_else(|| self.settings.tiers.last())
+            .map_or(0, |tier| i32::try_from(tier.height).unwrap_or(i32::MAX))
+    }
+
+    pub fn tier_stand_y(&self, tier: TierIndex) -> f64 {
+        f64::from(self.y_water() + self.tier_height(tier) + 1)
+    }
+
+    pub fn tier_spot(&self, tier: TierIndex) -> Position {
+        Position {
+            x: f64::from(self.center_x()) + 0.5,
+            y: self.tier_stand_y(tier),
+            z: f64::from(self.min_z() - 1) + 0.5,
+        }
+    }
+
+    pub fn platform_center(&self) -> (f64, f64) {
+        (
+            f64::from(self.center_x()) + 0.5,
+            f64::from(self.min_z() - 1) + 0.5,
+        )
+    }
+
+    pub const fn platform_radius(&self) -> f64 {
+        self.settings.platform_radius
+    }
+
+    pub fn waiting_spawn(&self) -> Position {
+        Position {
+            x: f64::from(self.center_x()) + 0.5,
+            y: f64::from(self.y_water() + 2),
+            z: f64::from(self.max_z() + 2 + self.settings.deck_width / 2) + 0.5,
+        }
+    }
+
+    pub fn surface_block(&self, x: i32, z: i32) -> BlockPos {
+        BlockPos {
+            x,
+            y: self.y_water(),
+            z,
+        }
+    }
+
+    fn floor_y(&self) -> i32 {
+        self.y_water() - i32::try_from(self.settings.water_depth).unwrap_or(i32::MAX)
+    }
+
+    fn in_ring(&self, x: i32, z: i32) -> bool {
+        x >= self.min_x() - 1
+            && x <= self.max_x() + 1
+            && z >= self.min_z() - 1
+            && z <= self.max_z() + 1
+    }
+
+    pub fn blocks(&self) -> Vec<(BlockPos, BlockType)> {
+        let mut blocks = Vec::new();
+        self.push_pool(&mut blocks);
+        self.push_ring(&mut blocks);
+        self.push_deck(&mut blocks);
+        self.push_platforms(&mut blocks);
+        blocks
+    }
+
+    fn push_pool(&self, blocks: &mut Vec<(BlockPos, BlockType)>) {
+        let floor = self.floor_y();
+        for (x, z) in self.pool_columns() {
+            blocks.push((BlockPos { x, y: floor, z }, BlockType::StoneBricks));
+            for y in floor + 1..=self.y_water() {
+                blocks.push((BlockPos { x, y, z }, BlockType::Water));
+            }
+        }
+    }
+
+    fn push_ring(&self, blocks: &mut Vec<(BlockPos, BlockType)>) {
+        let floor = self.floor_y();
+        let deck = self.y_water() + 1;
+        for x in self.min_x() - 1..=self.max_x() + 1 {
+            for z in self.min_z() - 1..=self.max_z() + 1 {
+                if self.in_pool(x, z) {
+                    continue;
+                }
+                for y in floor..=deck {
+                    blocks.push((BlockPos { x, y, z }, BlockType::StoneBricks));
+                }
+                for y in deck + 1..=deck + WALL_HEIGHT {
+                    blocks.push((BlockPos { x, y, z }, BlockType::Glass));
+                }
+            }
+        }
+    }
+
+    fn push_deck(&self, blocks: &mut Vec<(BlockPos, BlockType)>) {
+        let reach = 1 + self.settings.deck_width;
+        let y = self.y_water() + 1;
+        for x in self.min_x() - reach..=self.max_x() + reach {
+            for z in self.min_z() - reach..=self.max_z() + reach {
+                if !self.in_ring(x, z) {
+                    blocks.push((BlockPos { x, y, z }, BlockType::SmoothStone));
+                }
+            }
+        }
+    }
+
+    fn push_platforms(&self, blocks: &mut Vec<(BlockPos, BlockType)>) {
+        let z0 = self.min_z() - 1;
+        for tier in &self.settings.tiers {
+            let y = self.y_water() + i32::try_from(tier.height).unwrap_or(i32::MAX);
+            for x in self.center_x() - PLATFORM_HALF..=self.center_x() + PLATFORM_HALF {
+                for z in z0 - PLATFORM_HALF..=z0 + PLATFORM_HALF {
+                    blocks.push((BlockPos { x, y, z }, BlockType::QuartzBlock));
+                }
+            }
+        }
+    }
+
+    pub fn blocks_in_chunk(&self, chunk_x: i32, chunk_z: i32) -> Vec<(BlockPos, BlockType)> {
+        self.blocks()
+            .into_iter()
+            .filter(|(pos, _)| {
+                pos.x.div_euclid(CHUNK_SIZE) == chunk_x && pos.z.div_euclid(CHUNK_SIZE) == chunk_z
+            })
+            .collect()
+    }
+
+    pub fn chunks(&self) -> BTreeSet<(i32, i32)> {
+        self.blocks()
+            .iter()
+            .map(|(pos, _)| (pos.x.div_euclid(CHUNK_SIZE), pos.z.div_euclid(CHUNK_SIZE)))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::*;
+
+    fn layout() -> Layout {
+        Layout::new(ArenaSettings::default())
+    }
+
+    fn map(layout: &Layout) -> HashMap<(i32, i32, i32), BlockType> {
+        layout
+            .blocks()
+            .into_iter()
+            .map(|(pos, kind)| ((pos.x, pos.y, pos.z), kind))
+            .collect()
+    }
+
+    #[test]
+    fn every_pool_column_holds_water_down_to_a_brick_floor() {
+        let layout = layout();
+        let blocks = map(&layout);
+        for (x, z) in layout.pool_columns() {
+            assert_eq!(blocks[&(x, 64, z)], BlockType::Water);
+            assert_eq!(blocks[&(x, 63, z)], BlockType::Water);
+            assert_eq!(blocks[&(x, 62, z)], BlockType::StoneBricks);
+        }
+        assert_eq!(layout.pool_columns().count(), 81);
+    }
+
+    #[test]
+    fn the_border_ring_is_solid_and_watertight() {
+        let layout = layout();
+        let blocks = map(&layout);
+        for x in -5..=5 {
+            for z in -5..=5 {
+                if layout.in_pool(x, z) {
+                    continue;
+                }
+                for y in 62..=65 {
+                    assert_eq!(blocks[&(x, y, z)], BlockType::StoneBricks, "({x},{y},{z})");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_two_block_wall_stands_on_the_ring() {
+        let blocks = map(&layout());
+        for y in [66, 67] {
+            assert_eq!(blocks[&(-5, y, 0)], BlockType::Glass);
+            assert_eq!(blocks[&(5, y, 5)], BlockType::Glass);
+        }
+        assert!(!blocks.contains_key(&(-5, 68, 0)));
+        assert!(!blocks.contains_key(&(0, 66, 0)));
+    }
+
+    #[test]
+    fn the_deck_surrounds_the_ring_at_water_level_plus_one() {
+        let blocks = map(&layout());
+        assert_eq!(blocks[&(-6, 65, 0)], BlockType::SmoothStone);
+        assert_eq!(blocks[&(9, 65, 9)], BlockType::SmoothStone);
+        assert!(!blocks.contains_key(&(10, 65, 0)));
+        assert_eq!(blocks[&(-5, 65, 0)], BlockType::StoneBricks);
+    }
+
+    #[test]
+    fn each_tier_has_a_three_by_three_platform_above_the_north_border() {
+        let blocks = map(&layout());
+        for height in [15, 25, 35] {
+            for x in -1..=1 {
+                for z in -6..=-4 {
+                    assert_eq!(
+                        blocks[&(x, 64 + height, z)],
+                        BlockType::QuartzBlock,
+                        "h{height} ({x},{z})"
+                    );
+                }
+            }
+            assert!(!blocks.contains_key(&(2, 64 + height, -5)));
+        }
+    }
+
+    #[test]
+    fn the_first_tier_spot_stands_on_its_platform() {
+        let layout = layout();
+        let spot = layout.tier_spot(TierIndex::FIRST);
+        assert_eq!((spot.x, spot.y, spot.z), (0.5, 80.0, -4.5));
+        assert_eq!(layout.tier_stand_y(TierIndex::FIRST), 80.0);
+    }
+
+    #[test]
+    fn the_waiting_spawn_is_on_the_south_deck() {
+        let spawn = layout().waiting_spawn();
+        assert_eq!((spawn.x, spawn.y, spawn.z), (0.5, 66.0, 8.5));
+        let blocks = map(&layout());
+        assert_eq!(blocks[&(0, 65, 8)], BlockType::SmoothStone);
+    }
+
+    #[test]
+    fn the_pool_bounds_decide_membership() {
+        let layout = layout();
+        assert!(layout.in_pool(-4, 4));
+        assert!(!layout.in_pool(5, 0));
+        assert!(!layout.in_pool(0, -5));
+    }
+
+    #[test]
+    fn a_custom_pool_moves_the_platforms_with_it() {
+        let mut settings = ArenaSettings::default();
+        settings.pool.min.x = 10;
+        settings.pool.max.x = 14;
+        settings.pool.min.z = 20;
+        settings.pool.max.z = 24;
+        let layout = Layout::new(settings);
+        let spot = layout.tier_spot(TierIndex::FIRST);
+        assert_eq!((spot.x, spot.z), (12.5, 19.5));
+    }
+
+    #[test]
+    fn chunks_partition_the_blocks() {
+        let layout = layout();
+        let total: usize = layout
+            .chunks()
+            .iter()
+            .map(|(cx, cz)| layout.blocks_in_chunk(*cx, *cz).len())
+            .sum();
+        assert_eq!(total, layout.blocks().len());
+        assert!(layout.chunks().contains(&(-1, -1)));
+        assert!(layout.chunks().contains(&(0, 0)));
+    }
+
+    #[test]
+    fn negative_coordinates_land_in_the_right_chunk() {
+        let layout = layout();
+        let chunk = layout.blocks_in_chunk(-1, -1);
+        assert!(chunk.iter().all(|(pos, _)| pos.x < 0 && pos.z < 0));
+        assert!(!chunk.is_empty());
+    }
+}
