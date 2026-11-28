@@ -281,6 +281,29 @@ mod tests {
     }
 
     #[test]
+    fn the_s3_amphitheatre_matches_the_generated_one() {
+        use crate::arena::Layout;
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../maps/amphitheatre/arena.json");
+        let raw = std::fs::read_to_string(path).expect("read maps/amphitheatre/arena.json");
+        let prebuilt = Layout::new(ArenaSettings::from_json(&raw).expect("valid"));
+        let generated = Layout::new(ArenaSettings {
+            prebuilt: false,
+            waiting_room: None,
+            stands: None,
+            diving_board: None,
+            ..prebuilt.settings().clone()
+        });
+        assert_eq!(prebuilt.waiting_room(), generated.waiting_room());
+        assert_eq!(prebuilt.stands(), generated.stands());
+        assert_eq!(prebuilt.platform_center(), generated.platform_center());
+        let tier = deacoudre_domain::TierIndex::FIRST;
+        assert_eq!(prebuilt.tier_spot(tier), generated.tier_spot(tier));
+        assert_eq!(prebuilt.platform_blocks(89), generated.platform_blocks(89));
+        assert_eq!(generated.settings(), &ArenaSettings::default());
+    }
+
+    #[test]
     fn the_prebuilt_server_arena_json_parses() {
         let path =
             std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../server/arena.json");

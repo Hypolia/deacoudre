@@ -211,6 +211,10 @@ impl Layout {
         if self.settings.prebuilt {
             return None;
         }
+        self.style()
+    }
+
+    fn style(&self) -> Option<Scenery> {
         let top = self
             .settings
             .tiers
@@ -311,7 +315,7 @@ impl Layout {
     }
 
     pub fn platform_blocks(&self, y: i32) -> Vec<Placed> {
-        let scenery = self.scenery();
+        let scenery = self.style();
         let z0 = self.min_z() - 1;
         let cx = self.center_x();
         let floor = scenery.map_or(BlockType::QuartzBlock, Scenery::platform);
@@ -396,6 +400,21 @@ mod tests {
             decor: Decor::Village,
             ..ArenaSettings::default()
         })
+    }
+
+    #[test]
+    fn a_prebuilt_amphitheatre_keeps_its_platform_style() {
+        let layout = Layout::new(ArenaSettings {
+            prebuilt: true,
+            ..ArenaSettings::default()
+        });
+        assert!(layout.blocks().is_empty());
+        let kinds: Vec<BlockType> = layout
+            .platform_blocks(89)
+            .into_iter()
+            .map(|block| block.kind)
+            .collect();
+        assert!(kinds.contains(&BlockType::PolishedAndesite));
     }
 
     #[test]
