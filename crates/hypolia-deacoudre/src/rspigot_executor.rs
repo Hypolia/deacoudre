@@ -230,6 +230,7 @@ impl RspigotExecutor {
 
     async fn lift(&self, player: &Player, from: i32, to: i32, spot: Position, rotation: Rotation) {
         self.lifting.store(true, Ordering::Relaxed);
+        let started = std::time::Instant::now();
         let step = (to - from).signum();
         let mut y = from;
         while y != to {
@@ -247,6 +248,13 @@ impl RspigotExecutor {
         }
         self.teleport(player, spot, rotation).await;
         self.lifting.store(false, Ordering::Relaxed);
+        tracing::info!(
+            player = %player.name,
+            from,
+            to,
+            elapsed_ms = started.elapsed().as_millis(),
+            "plateforme déplacée"
+        );
     }
 
     fn resting_spot(&self) -> (Position, Rotation) {

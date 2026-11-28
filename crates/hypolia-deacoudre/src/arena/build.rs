@@ -1,6 +1,6 @@
 use rspigot_plugin::{
-    ActionError, ActionErrorKind, Dimension, Error, GameRule, GameRuleSetting, Generator, Server,
-    Weather, World, WorldOptions,
+    ActionError, ActionErrorKind, BlockType, Dimension, Error, GameRule, GameRuleSetting,
+    Generator, Server, Weather, World, WorldOptions,
 };
 
 use super::layout::Layout;
@@ -87,8 +87,13 @@ impl Arena {
         }
     }
 
-    pub fn place_chunk(&self, chunk_x: i32, chunk_z: i32) -> usize {
-        let blocks = self.layout.blocks_in_chunk(chunk_x, chunk_z);
+    pub fn place_chunk(&self, chunk_x: i32, chunk_z: i32, water: bool) -> usize {
+        let blocks: Vec<_> = self
+            .layout
+            .blocks_in_chunk(chunk_x, chunk_z)
+            .into_iter()
+            .filter(|block| (block.kind == BlockType::Water) == water)
+            .collect();
         for block in &blocks {
             let target = self.world.block(block.pos);
             if block.properties.is_empty() {
@@ -103,13 +108,17 @@ impl Arena {
 
 pub async fn place_all(arena: &Arena) -> usize {
     let mut placed = 0;
-    for (chunk_x, chunk_z) in arena.layout.chunks() {
-        let chunk = arena.world.chunks.at(chunk_x, chunk_z);
+    let chunks = arena.layout.chunks();
+    for (chunk_x, chunk_z) in &chunks {
+        let chunk = arena.world.chunks.at(*chunk_x, *chunk_z);
         chunk.set_force_loaded(true);
         if let Err(error) = chunk.get_state(true).await {
             tracing::warn!("chunk ({chunk_x}, {chunk_z}) non chargé : {error}");
         }
-        placed += arena.place_chunk(chunk_x, chunk_z);
+        placed += arena.place_chunk(*chunk_x, *chunk_z, false);
+    }
+    for (chunk_x, chunk_z) in &chunks {
+        placed += arena.place_chunk(*chunk_x, *chunk_z, true);
     }
     placed
 }

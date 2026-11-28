@@ -660,6 +660,13 @@ fn spec_dac_19_end_of_game_sends_the_report_returns_everyone_and_ends_the_pod() 
     assert!(report_at < last_lobby && last_lobby < ending_at);
     assert_eq!(guard.unauthorized_requests, 0);
     drop(guard);
+    for player in [&mut alice, &mut bob] {
+        assert!(player.said("RÉCAP DE PARTIE • Dé à coudre"));
+        assert!(player.said("+50 XP • +30 coins"));
+        assert!(player.said("Niveau Dé à coudre 12"));
+        assert!(player.said("Niveau réseau 3"));
+        assert!(player.said("[Rejouer]"));
+    }
     rig.finish();
 }
 
@@ -883,5 +890,58 @@ fn spec_dac_17_fall_damage_placing_breaking_dropping_and_flowing_are_cancelled()
 
     assert_eq!(rig.core.server.player_health(jumper.id), Some(20.0));
     assert_eq!(rig.core.server.player_health(other.id), Some(20.0));
+    rig.finish();
+}
+
+impl TestPlayer {
+    fn teleport_ys_since(&mut self, from: usize) -> Vec<f64> {
+        self.drain_into_log()[from..]
+            .iter()
+            .filter_map(|event| match event {
+                ClientEvent::Teleport { position, .. } => Some(position.y),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn choosing_a_higher_level_lifts_the_platform_block_by_block() {
+    let mut rig = boot(false, |config| config.prepare_secs = 60);
+    let mut alice = join(&mut rig.core.server, "Alice");
+    let mut bob = join(&mut rig.core.server, "Bob");
+    rig.core
+        .run_until("a jumper stands on the first level", |c| {
+            confirm_teleports(&mut c.server, &mut alice);
+            confirm_teleports(&mut c.server, &mut bob);
+            [alice.last_teleport_y(), bob.last_teleport_y()]
+                .iter()
+                .any(|y| y.is_some_and(|y| (y - 80.0).abs() < 0.5))
+        });
+    let jumper = if alice
+        .last_teleport_y()
+        .is_some_and(|y| (y - 80.0).abs() < 0.5)
+    {
+        &mut alice
+    } else {
+        &mut bob
+    };
+    let mark = jumper.drain_into_log().len();
+    rig.core.server.handle(Inbound::Input {
+        player: jumper.id,
+        input: PlayerInput::Command("dac up".to_owned()),
+    });
+    rig.core.server.deliver();
+    rig.core
+        .run_until("the jumper reaches the second level", |c| {
+            confirm_teleports(&mut c.server, jumper);
+            jumper
+                .last_teleport_y()
+                .is_some_and(|y| (y - 90.0).abs() < 0.5)
+        });
+    let path = jumper.teleport_ys_since(mark);
+    let mut steps: Vec<i64> = path.iter().map(|y| y.round() as i64).collect();
+    steps.dedup();
+    assert_eq!(steps, (81..=90).collect::<Vec<i64>>(), "{path:?}");
     rig.finish();
 }
