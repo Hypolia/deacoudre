@@ -1,5 +1,5 @@
 {
-  "world_name": "deacoudre",
+  "world_name": "minecraft:overworld",
   "pool": {
     "min": { "x": -4, "z": -4 },
     "max": { "x": 4, "z": 4 }

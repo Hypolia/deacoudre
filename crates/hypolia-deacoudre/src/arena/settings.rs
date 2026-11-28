@@ -2,7 +2,7 @@ use deacoudre_domain::{Column, DomainError, Multiplier, Pool, Tier, Tiers};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-pub const DEFAULT_WORLD_NAME: &str = "deacoudre";
+pub const DEFAULT_WORLD_NAME: &str = "minecraft:overworld";
 pub const DEFAULT_Y_WATER: i32 = 64;
 pub const DEFAULT_WATER_DEPTH: u32 = 2;
 pub const DEFAULT_PLATFORM_RADIUS: f64 = 3.0;
