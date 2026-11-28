@@ -295,3 +295,4 @@ cd /opt/hypolia/deacoudre && docker buildx bake --print
 ```
 
 Amended: 2026-11-28 décisions utilisateur : arène générée, 8 joueurs / 4 tours / 10 s, Win/Draw/Loss comme proposé, dépôt public `hypolia/deacoudre`. Travail dans des clones sous `/opt/hypolia-dac/` car `/opt/hypolia` porte du travail en cours.
+Amended: 2026-11-28 workstreams A à G intégrés localement (sdk 4eea56e, deacoudre 8a31902, platform 4dff22c, lobby 0bfc58d+, infra 6410cc3). Reste : PR et merges, dans l'ordre sdk → refs → platform, lobby, deacoudre → infra.
