@@ -1,0 +1,124 @@
+name: Build & Publish Images
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  REGISTRY: ghcr.io
+  OWNER: hypolia
+
+jobs:
+  images:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout deacoudre
+        uses: actions/checkout@v4
+        with:
+          path: deacoudre
+
+      - name: Read pinned commits
+        id: refs
+        run: |
+          echo "sdk=$(tr -d '[:space:]' < deacoudre/sdk.ref)" >> "$GITHUB_OUTPUT"
+          echo "rspigot=$(tr -d '[:space:]' < deacoudre/rspigot.ref)" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout sdk
+        uses: actions/checkout@v4
+        with:
+          repository: hypolia/sdk
+          ref: ${{ steps.refs.outputs.sdk }}
+          path: sdk
+
+      - name: Checkout rspigot
+        uses: actions/checkout@v4
+        with:
+          repository: ferrislabs/rspigot
+          ref: ${{ steps.refs.outputs.rspigot }}
+          path: rspigot
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build & push images
+        uses: docker/bake-action@v6
+        with:
+          workdir: deacoudre
+          source: .
+          files: docker-bake.hcl
+          allow: |
+            fs.read=${{ github.workspace }}/sdk
+            fs.read=${{ github.workspace }}/rspigot
+          push: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+          set: |
+            *.cache-from=type=gha,scope=deacoudre-${{ runner.arch }}
+            ${{ github.event_name != 'pull_request' && format('*.cache-to=type=gha,mode=max,scope=deacoudre-{0}', runner.arch) || '' }}
+        env:
+          IMAGE_REGISTRY: ${{ env.REGISTRY }}/${{ env.OWNER }}
+          IMAGE_TAG: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'latest' }}
+          EXTRA_TAG: ${{ github.event_name == 'pull_request' && format('pr-{0}-{1}', github.event.pull_request.number, github.event.pull_request.head.sha) || github.sha }}
+          SDK_DIR: ${{ github.workspace }}/sdk
+          RSPIGOT_DIR: ${{ github.workspace }}/rspigot
+          RSPIGOT_REF: ${{ steps.refs.outputs.rspigot }}
+
+  # Deploys: writes this commit into hypolia/infra, Argo CD does the rest.
+  # Runs once every image is pushed, only for main.
+  bump-infra:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: images
+    runs-on: ubuntu-latest
+    permissions: {}
+    # Merges in any Hypolia repo bump one after the other, never race.
+    concurrency:
+      group: bump-hypolia-infra
+      cancel-in-progress: false
+    steps:
+      - name: Checkout infra
+        uses: actions/checkout@v4
+        with:
+          repository: hypolia/infra
+          ref: main
+          token: ${{ secrets.INFRA_BOT_TOKEN }}
+
+      - name: Bump deacoudre
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          yq -i '.deacoudre.pluginSidecar.image.tag = strenv(SHA) | .deacoudre.rspigotImage.tag = strenv(SHA)' apps/hypolia/images.yaml
+          test "$(grep -c "tag: ${SHA}" apps/hypolia/images.yaml)" -ge 2
+
+      - name: Commit and push
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          if git diff --quiet; then
+            echo "infra already at ${SHA::7}, nothing to do"
+            exit 0
+          fi
+          git config user.name "hypolia-ci"
+          git config user.email "hypolia-ci@users.noreply.github.com"
+          git commit -am "chore(deacoudre): deploy sha-${SHA::7}"
+          for attempt in 1 2 3; do
+            git push origin HEAD:main && exit 0
+            git pull --rebase origin main
+          done
+          echo "could not push the bump after 3 attempts" >&2
+          exit 1
