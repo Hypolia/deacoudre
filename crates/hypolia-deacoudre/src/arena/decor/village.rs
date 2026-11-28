@@ -2,7 +2,7 @@ use rspigot_plugin::{BlockType, Position, Rotation};
 
 use super::house::{self, STYLES};
 use super::nature::{self, Tree, ground_is_open};
-use super::{Canvas, Facing, Frame, Local, noise};
+use super::{Canvas, Facing, Frame, Local, noise, tower};
 
 pub const RADIUS: i32 = 34;
 const PLAZA_MARGIN: i32 = 6;
@@ -371,56 +371,17 @@ impl Village {
 
     fn tower(&self, canvas: &mut Canvas) {
         let (cx, _) = self.center();
-        let front = self.min_z - 3;
-        let back = self.min_z - 5;
-        let g = self.ground;
-        for x in cx - 2..=cx + 2 {
-            for z in back..=front {
-                for y in g..=self.tower_top {
-                    let corner = (x == cx - 2 || x == cx + 2) && (z == back || z == front);
-                    let window = (y - g) % 6 == 3
-                        && ((x == cx && z == back)
-                            || (z == back + 1 && (x == cx - 2 || x == cx + 2)));
-                    let kind = if corner {
-                        BlockType::SpruceLog
-                    } else if window {
-                        BlockType::GlassPane
-                    } else if (y - g) % 10 == 0 {
-                        BlockType::SprucePlanks
-                    } else {
-                        BlockType::StoneBricks
-                    };
-                    canvas.put(x, y, z, kind);
-                }
-            }
-        }
-        for layer in 0..=2 {
-            let y = self.tower_top + 1 + layer;
-            let (x0, x1) = (cx - 3 + layer, cx + 3 - layer);
-            let (z0, z1) = (back - 1 + layer, front + 1 - layer);
-            for x in x0..=x1 {
-                for z in z0..=z1 {
-                    let facing = if z == z0 {
-                        Facing::South
-                    } else if z == z1 {
-                        Facing::North
-                    } else if x == x0 {
-                        Facing::East
-                    } else if x == x1 {
-                        Facing::West
-                    } else {
-                        continue;
-                    };
-                    canvas.put_with(
-                        x,
-                        y,
-                        z,
-                        BlockType::SpruceStairs,
-                        &[("facing", facing.name()), ("half", "bottom")],
-                    );
-                }
-            }
-        }
+        tower::tower(
+            canvas,
+            tower::Footprint {
+                center_x: cx,
+                front: self.min_z - 3,
+                back: self.min_z - 5,
+                ground: self.ground,
+                top: self.tower_top,
+            },
+            tower::WOODEN,
+        );
     }
 
     fn lamps(&self, canvas: &mut Canvas) {

@@ -1,11 +1,14 @@
+mod amphitheatre;
 mod house;
 mod nature;
+mod tower;
 mod village;
 
 use std::collections::BTreeMap;
 
 use rspigot_plugin::{BlockPos, BlockType};
 
+pub use amphitheatre::Amphitheatre;
 pub use village::Village;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +49,10 @@ impl Canvas {
                 }
             }
         }
+    }
+
+    pub fn clear(&mut self, x: i32, y: i32, z: i32) {
+        self.blocks.remove(&(x, y, z));
     }
 
     pub fn kind_at(&self, x: i32, y: i32, z: i32) -> Option<BlockType> {
@@ -97,7 +104,7 @@ impl Canvas {
 const fn connects(kind: BlockType) -> bool {
     matches!(
         kind,
-        BlockType::OakFence | BlockType::SpruceFence | BlockType::GlassPane
+        BlockType::OakFence | BlockType::SpruceFence | BlockType::GlassPane | BlockType::IronBars
     )
 }
 
@@ -123,6 +130,9 @@ const fn is_full(kind: BlockType) -> bool {
             | BlockType::SpruceSlab
             | BlockType::DarkOakSlab
             | BlockType::BirchSlab
+            | BlockType::StoneBrickStairs
+            | BlockType::SmoothStoneSlab
+            | BlockType::Barrier
     )
 }
 

@@ -4,12 +4,62 @@ use std::sync::Arc;
 use deacoudre_domain::TierIndex;
 use rspigot_plugin::{BlockPos, BlockType, Position, Rotation};
 
-use super::decor::{Canvas, Placed, Village};
-use super::settings::{ArenaSettings, SpotSetting};
+use super::decor::{Amphitheatre, Canvas, Placed, Village};
+use super::settings::{ArenaSettings, Decor, SpotSetting};
 
 const CHUNK_SIZE: i32 = 16;
 const PLATFORM_HALF: i32 = 1;
 const WALL_HEIGHT: i32 = 2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scenery {
+    Village(Village),
+    Amphitheatre(Amphitheatre),
+}
+
+impl Scenery {
+    fn draw(self, canvas: &mut Canvas) {
+        match self {
+            Self::Village(village) => village.draw(canvas),
+            Self::Amphitheatre(theatre) => theatre.draw(canvas),
+        }
+    }
+
+    fn waiting_room(self) -> (Position, Rotation) {
+        match self {
+            Self::Village(village) => village.waiting_room(),
+            Self::Amphitheatre(theatre) => theatre.waiting_room(),
+        }
+    }
+
+    fn stands(self) -> (Position, Rotation) {
+        match self {
+            Self::Village(village) => village.stands(),
+            Self::Amphitheatre(theatre) => theatre.stands(),
+        }
+    }
+
+    const fn rail(self) -> BlockType {
+        match self {
+            Self::Village(_) => BlockType::OakFence,
+            Self::Amphitheatre(_) => BlockType::IronBars,
+        }
+    }
+
+    const fn platform(self) -> BlockType {
+        match self {
+            Self::Village(_) => BlockType::SprucePlanks,
+            Self::Amphitheatre(_) => BlockType::PolishedAndesite,
+        }
+    }
+
+    const fn platform_rail(self) -> BlockType {
+        match self {
+            Self::Village(_) => BlockType::SpruceFence,
+            Self::Amphitheatre(_) => BlockType::IronBars,
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct Layout {
@@ -111,9 +161,9 @@ impl Layout {
     pub fn waiting_room(&self) -> (Position, Rotation) {
         self.settings.waiting_room.map_or_else(
             || {
-                self.village().map_or_else(
+                self.scenery().map_or_else(
                     || (self.deck_spawn(), Rotation::default()),
-                    |village| village.waiting_room(),
+                    Scenery::waiting_room,
                 )
             },
             spot,
@@ -123,8 +173,8 @@ impl Layout {
     pub fn stands(&self) -> (Position, Rotation) {
         self.settings.stands.map_or_else(
             || {
-                self.village()
-                    .map_or_else(|| self.waiting_room(), |village| village.stands())
+                self.scenery()
+                    .map_or_else(|| self.waiting_room(), Scenery::stands)
             },
             spot,
         )
@@ -157,7 +207,10 @@ impl Layout {
             && z <= self.max_z() + 1
     }
 
-    pub fn village(&self) -> Option<Village> {
+    pub fn scenery(&self) -> Option<Scenery> {
+        if self.settings.prebuilt {
+            return None;
+        }
         let top = self
             .settings
             .tiers
@@ -165,14 +218,28 @@ impl Layout {
             .map(|tier| i32::try_from(tier.height).unwrap_or(i32::MAX))
             .max()
             .unwrap_or(0);
-        (self.settings.village && !self.settings.prebuilt).then(|| Village {
-            min_x: self.min_x(),
-            max_x: self.max_x(),
-            min_z: self.min_z(),
-            max_z: self.max_z(),
-            ground: self.y_water() + 1,
-            tower_top: self.y_water() + top + 2,
-        })
+        let (min_x, max_x, min_z, max_z) = (self.min_x(), self.max_x(), self.min_z(), self.max_z());
+        let ground = self.y_water() + 1;
+        let tower_top = self.y_water() + top + 2;
+        match self.settings.decor {
+            Decor::None => None,
+            Decor::Village => Some(Scenery::Village(Village {
+                min_x,
+                max_x,
+                min_z,
+                max_z,
+                ground,
+                tower_top,
+            })),
+            Decor::Amphitheatre => Some(Scenery::Amphitheatre(Amphitheatre {
+                min_x,
+                max_x,
+                min_z,
+                max_z,
+                ground,
+                tower_top,
+            })),
+        }
     }
 
     pub fn blocks(&self) -> &[Placed] {
@@ -184,15 +251,14 @@ impl Layout {
             return Vec::new();
         }
         let mut canvas = Canvas::default();
-        let village = self.village();
-        if let Some(village) = village {
-            village.draw(&mut canvas);
-        } else {
-            self.push_deck(&mut canvas);
+        let scenery = self.scenery();
+        match scenery {
+            Some(scenery) => scenery.draw(&mut canvas),
+            None => self.push_deck(&mut canvas),
         }
         self.push_pool(&mut canvas);
-        self.push_ring(&mut canvas, village.is_some());
-        self.push_platforms(&mut canvas, village.is_some());
+        self.push_ring(&mut canvas, scenery);
+        self.push_platforms(&mut canvas, scenery);
         canvas.connect();
         canvas.into_placed()
     }
@@ -207,7 +273,7 @@ impl Layout {
         }
     }
 
-    fn push_ring(&self, canvas: &mut Canvas, village: bool) {
+    fn push_ring(&self, canvas: &mut Canvas, scenery: Option<Scenery>) {
         let floor = self.floor_y();
         let deck = self.y_water() + 1;
         for x in self.min_x() - 1..=self.max_x() + 1 {
@@ -218,8 +284,8 @@ impl Layout {
                 for y in floor..=deck {
                     canvas.put(x, y, z, BlockType::StoneBricks);
                 }
-                if village {
-                    canvas.put(x, deck + 1, z, BlockType::OakFence);
+                if let Some(scenery) = scenery {
+                    canvas.put(x, deck + 1, z, scenery.rail());
                 } else {
                     for y in deck + 1..=deck + WALL_HEIGHT {
                         canvas.put(x, y, z, BlockType::Glass);
@@ -241,14 +307,10 @@ impl Layout {
         }
     }
 
-    fn push_platforms(&self, canvas: &mut Canvas, village: bool) {
+    fn push_platforms(&self, canvas: &mut Canvas, scenery: Option<Scenery>) {
         let z0 = self.min_z() - 1;
         let cx = self.center_x();
-        let floor = if village {
-            BlockType::SprucePlanks
-        } else {
-            BlockType::QuartzBlock
-        };
+        let floor = scenery.map_or(BlockType::QuartzBlock, Scenery::platform);
         for tier in &self.settings.tiers {
             let y = self.y_water() + i32::try_from(tier.height).unwrap_or(i32::MAX);
             for x in cx - PLATFORM_HALF..=cx + PLATFORM_HALF {
@@ -256,10 +318,10 @@ impl Layout {
                     canvas.put(x, y, z, floor);
                 }
             }
-            if village {
+            if let Some(scenery) = scenery {
                 for x in [cx - PLATFORM_HALF - 1, cx + PLATFORM_HALF + 1] {
                     for z in z0 - PLATFORM_HALF..=z0 + PLATFORM_HALF {
-                        canvas.put(x, y + 1, z, BlockType::SpruceFence);
+                        canvas.put(x, y + 1, z, scenery.platform_rail());
                     }
                 }
             }
@@ -309,7 +371,7 @@ mod tests {
 
     fn plain() -> ArenaSettings {
         ArenaSettings {
-            village: false,
+            decor: Decor::None,
             ..ArenaSettings::default()
         }
     }
@@ -327,7 +389,21 @@ mod tests {
     }
 
     fn village() -> Layout {
-        Layout::new(ArenaSettings::default())
+        Layout::new(ArenaSettings {
+            decor: Decor::Village,
+            ..ArenaSettings::default()
+        })
+    }
+
+    #[test]
+    fn the_amphitheatre_is_the_default_scenery() {
+        let layout = Layout::new(ArenaSettings::default());
+        assert!(matches!(layout.scenery(), Some(Scenery::Amphitheatre(_))));
+        let blocks = map(&layout);
+        assert_eq!(blocks[&(0, 66, -5)], BlockType::IronBars);
+        assert_eq!(blocks[&(0, 79, -5)], BlockType::PolishedAndesite);
+        assert_eq!(layout.stands().0.y, 76.0);
+        assert_eq!(layout.waiting_room().0.z, 16.5);
     }
 
     #[test]

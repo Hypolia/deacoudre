@@ -24,6 +24,15 @@ pub enum ArenaError {
     World(#[from] rspigot_plugin::Error),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Decor {
+    None,
+    Village,
+    #[default]
+    Amphitheatre,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct SpotSetting {
     pub x: f64,
@@ -92,7 +101,7 @@ fn default_tiers() -> Vec<TierSetting> {
 #[serde(default)]
 pub struct ArenaSettings {
     pub prebuilt: bool,
-    pub village: bool,
+    pub decor: Decor,
     pub world_name: String,
     pub pool: PoolSettings,
     pub y_water: i32,
@@ -112,7 +121,7 @@ impl Default for ArenaSettings {
     fn default() -> Self {
         Self {
             prebuilt: false,
-            village: true,
+            decor: Decor::default(),
             world_name: DEFAULT_WORLD_NAME.to_owned(),
             pool: PoolSettings::default(),
             y_water: DEFAULT_Y_WATER,
@@ -257,6 +266,13 @@ mod tests {
             ArenaSettings::from_json(&json),
             Err(ArenaError::MissingSpot("stands"))
         ));
+    }
+
+    #[test]
+    fn the_decor_is_named_in_json() {
+        let settings = ArenaSettings::from_json(r#"{"decor": "village"}"#).expect("valid");
+        assert_eq!(settings.decor, Decor::Village);
+        assert_eq!(ArenaSettings::default().decor, Decor::Amphitheatre);
     }
 
     #[test]
