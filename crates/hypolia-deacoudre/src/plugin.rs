@@ -11,7 +11,7 @@ use crate::arena::{Arena, ArenaSettings, Layout, place_all};
 use crate::config::{DeaCoudreConfig, load_settings};
 use crate::game_task::{GameHandle, GameTask};
 use crate::heartbeat::{Beat, starting_request};
-use crate::hud::Sidebar;
+use crate::hud::{GAME_NAME, Sidebar};
 use crate::listeners::{fall_damage_event, move_events};
 use crate::orchestrator::OrchestratorClient;
 use crate::report::ReportTracker;
@@ -263,7 +263,18 @@ impl DeaCoudrePlugin {
         );
 
         let roster = Arc::new(Roster::default());
-        let sidebar = Sidebar::new(server.scoreboard_manager.main_scoreboard());
+        let bar = match server
+            .boss_bars
+            .create(GAME_NAME, BarColor::Purple, BarStyle::Solid, &[])
+            .await
+        {
+            Ok(bar) => Some(bar),
+            Err(error) => {
+                tracing::warn!("boss bar indisponible : {error}");
+                None
+            }
+        };
+        let sidebar = Sidebar::new(server.scoreboard_manager.main_scoreboard(), bar);
         let executor = RspigotExecutor::new(
             arena.clone(),
             Arc::clone(&roster),

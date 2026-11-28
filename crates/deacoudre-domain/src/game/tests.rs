@@ -127,7 +127,7 @@ fn waiting_join_rules() {
     let effects = join(&mut game, 2);
     assert!(effects.contains(&Effect::PhaseChanged(PhaseKind::Countdown)));
     assert!(
-        effects.contains(&Effect::Announce(Announcement::CountdownTick {
+        effects.contains(&Effect::Announce(Announcement::CountdownStarted {
             seconds: 2
         }))
     );
@@ -825,4 +825,49 @@ fn tier_numbers_outside_the_rules_do_not_exist() {
     assert_eq!(TierIndex::from_number(0, &tiers), None);
     assert_eq!(TierIndex::from_number(4, &tiers), None);
     assert_eq!(TierIndex::from_number(1, &tiers), Some(TierIndex::FIRST));
+}
+
+fn phases(effects: &[Effect]) -> Vec<PhaseView> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Scoreboard(view) => Some(view.phase.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_sidebar_clock_refreshes_every_second_while_playing() {
+    let (mut game, _) = started(3);
+    let effects = tick(&mut game, 20);
+    assert!(phases(&effects).contains(&PhaseView::Playing { elapsed: 20 }));
+    let effects = tick(&mut game, 19);
+    assert!(phases(&effects).is_empty());
+}
+
+#[test]
+fn the_countdown_view_counts_down_from_the_total() {
+    let mut game = Game::new(rules(), big_pool(), 1);
+    join(&mut game, 1);
+    let effects = join(&mut game, 2);
+    assert!(phases(&effects).contains(&PhaseView::Waiting { players: 2, min: 2 }));
+    let effects = tick(&mut game, 20);
+    assert!(phases(&effects).contains(&PhaseView::Countdown {
+        remaining: 20,
+        total: 40
+    }));
+}
+
+#[test]
+fn the_ended_view_names_the_winner() {
+    let (mut game, _) = started(2);
+    let first = jumper(&game);
+    to_prepare(&mut game);
+    game.handle(Event::LeftPlatform(first));
+    jump_to(&mut game, Some(col(0, 0)));
+    let effects = game.handle(Event::Stop);
+    assert!(phases(&effects).contains(&PhaseView::Ended {
+        winners: vec![first]
+    }));
 }

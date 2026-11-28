@@ -55,8 +55,9 @@ pub const fn cue_sound(cue: Cue) -> (Sound, f32) {
         Cue::Thimble => (Sound::UiToastChallengeComplete, 1.0),
         Cue::Miss => (Sound::EntityVillagerNo, 0.8),
         Cue::Refusal => (Sound::EntityVillagerNo, 1.2),
-        Cue::Tick => (Sound::BlockNoteBlockHat, 1.5),
-        Cue::Start => (Sound::EntityFireworkRocketLaunch, 1.0),
+        Cue::Tick => (Sound::BlockNoteBlockPling, 1.0),
+        Cue::LastTick => (Sound::BlockNoteBlockPling, 2.0),
+        Cue::Start => (Sound::EntityPlayerLevelup, 1.0),
     }
 }
 
@@ -483,7 +484,7 @@ impl Executor for RspigotExecutor {
                 self.sidebar
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
-                    .render(&view);
+                    .render(&view, &self.roster.all());
             }
             Effect::MatchFinished(result) => self.submit_report(&result),
             Effect::ReturnAllToLobby => self.return_everyone().await,

@@ -4,6 +4,7 @@ use crate::color::chat_code;
 
 const MEDALS: [&str; 3] = ["§6§l1.", "§7§l2.", "§c§l3."];
 const TICK_FROM_SECONDS: u32 = 5;
+const RULE: &str = "§8§m                                        ";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Audience {
@@ -18,6 +19,7 @@ pub enum Cue {
     Miss,
     Refusal,
     Tick,
+    LastTick,
     Start,
 }
 
@@ -81,19 +83,14 @@ fn chat(to: Audience, text: impl Into<String>) -> Notice {
 }
 
 pub fn podium_lines(standings: &[Standing]) -> Vec<String> {
-    let mut lines = vec!["§6§l━━━ Podium ━━━".to_owned()];
+    let mut lines = vec![
+        RULE.to_owned(),
+        "§6§lCLASSEMENT §8• §fDé à coudre".to_owned(),
+    ];
     let mut place = 0;
     let mut previous: Option<&Standing> = None;
     for (index, standing) in standings.iter().enumerate() {
-        let tied = previous.is_some_and(|prev| {
-            (prev.score, prev.thimbles, prev.successes, prev.misses)
-                == (
-                    standing.score,
-                    standing.thimbles,
-                    standing.successes,
-                    standing.misses,
-                )
-        });
+        let tied = previous.is_some_and(|prev| tie_key(prev) == tie_key(standing));
         if !tied {
             place = index;
         }
@@ -113,42 +110,98 @@ pub fn podium_lines(standings: &[Standing]) -> Vec<String> {
             standing.score
         ));
     }
+    lines.push(RULE.to_owned());
     lines
+}
+
+fn tie_key(standing: &Standing) -> (i32, u32, u32, u32) {
+    (
+        standing.score,
+        standing.thimbles,
+        standing.successes,
+        standing.misses,
+    )
+}
+
+fn winner_notices(standings: &[Standing]) -> Vec<Notice> {
+    let Some(first) = standings.first() else {
+        return Vec::new();
+    };
+    let names: Vec<String> = standings
+        .iter()
+        .take_while(|s| tie_key(s) == tie_key(first))
+        .map(|s| format!("{}{}", chat_code(s.color), s.name))
+        .collect();
+    let everyone = Audience::Everyone;
+    if let [name] = names.as_slice() {
+        vec![
+            chat(everyone, format!("§6Victoire de {name} §6!")),
+            Notice::Title {
+                to: everyone,
+                title: "§6Victoire !".to_owned(),
+                subtitle: name.clone(),
+            },
+        ]
+    } else {
+        let joined = names.join("§7, ");
+        vec![
+            chat(everyone, format!("§6Égalité entre {joined} §6!")),
+            Notice::Title {
+                to: everyone,
+                title: "§6Égalité".to_owned(),
+                subtitle: joined,
+            },
+        ]
+    }
 }
 
 pub fn notices(announcement: &Announcement, name_of: impl Fn(PlayerId) -> String) -> Vec<Notice> {
     let everyone = Audience::Everyone;
     match announcement {
+        Announcement::CountdownStarted { .. } => {
+            vec![chat(everyone, "§eLa partie va bientôt commencer !")]
+        }
         Announcement::CountdownTick { seconds } => {
-            let mut out = vec![Notice::ActionBar {
-                to: everyone,
-                text: format!("§eDébut de la partie dans §f{seconds} s"),
-            }];
-            if *seconds <= TICK_FROM_SECONDS {
-                out.push(Notice::Sound {
+            if *seconds > TICK_FROM_SECONDS {
+                return Vec::new();
+            }
+            let color = match seconds {
+                1 => "§c",
+                2 | 3 => "§e",
+                _ => "§a",
+            };
+            vec![
+                Notice::Title {
                     to: everyone,
-                    cue: Cue::Tick,
-                });
-            }
-            if matches!(seconds, 30 | 15 | 10 | 5 | 4 | 3 | 2 | 1) {
-                out.push(chat(
-                    everyone,
-                    format!("§7La partie commence dans §e{seconds} §7seconde(s)."),
-                ));
-            }
-            out
+                    title: format!("{color}{seconds}"),
+                    subtitle: String::new(),
+                },
+                Notice::Sound {
+                    to: everyone,
+                    cue: if *seconds == 1 {
+                        Cue::LastTick
+                    } else {
+                        Cue::Tick
+                    },
+                },
+            ]
         }
         Announcement::CountdownCancelled => vec![chat(
             everyone,
-            "§cCompte à rebours annulé : il manque des joueurs.",
+            "§cPas assez de joueurs, le compte à rebours est annulé.",
         )],
         Announcement::GameStarted { order } => {
             let names: Vec<String> = order.iter().map(|id| name_of(*id)).collect();
             vec![
-                chat(everyone, "§6§l━━━ Dé à coudre ━━━"),
+                Notice::Title {
+                    to: everyone,
+                    title: "§aC'est parti !".to_owned(),
+                    subtitle: "§7Plongez dans l'eau, pas à côté".to_owned(),
+                },
+                chat(everyone, "§aLa partie commence ! Visez le bassin !"),
                 chat(
                     everyone,
-                    format!("§7Ordre de passage : §f{}", names.join("§7, §f")),
+                    format!("§7Ordre de passage §8: §f{}", names.join("§7, §f")),
                 ),
                 Notice::Sound {
                     to: everyone,
@@ -157,13 +210,16 @@ pub fn notices(announcement: &Announcement, name_of: impl Fn(PlayerId) -> String
             ]
         }
         Announcement::RoundStarted { round, of } => {
-            vec![chat(everyone, format!("§6§l— Tour {round}/{of} —"))]
+            vec![chat(
+                everyone,
+                format!("§eTour §f{round}§7/§f{of} §ecommence !"),
+            )]
         }
         Announcement::YourTurn { player } => vec![
             Notice::Title {
                 to: Audience::Player(*player),
-                title: "§aÀ toi de sauter !".to_owned(),
-                subtitle: "§7Quitte la plateforme pour plonger".to_owned(),
+                title: "§aÀ vous de sauter !".to_owned(),
+                subtitle: "§7Choisissez un niveau puis plongez".to_owned(),
             },
             chat(
                 everyone,
@@ -180,7 +236,7 @@ pub fn notices(announcement: &Announcement, name_of: impl Fn(PlayerId) -> String
             let mut out = vec![Notice::ActionBar {
                 to,
                 text: format!(
-                    "§bPalier {} §8— §e×{} §8• §7saute dans §f{seconds} s",
+                    "§bNiveau {} §8• §e×{} §8• §7saut dans §f{seconds}s",
                     tier.number(),
                     format_multiplier(*multiplier)
                 ),
@@ -214,7 +270,7 @@ pub fn notices(announcement: &Announcement, name_of: impl Fn(PlayerId) -> String
                 out.push(chat(
                     everyone,
                     format!(
-                        "§b§lDÉ À COUDRE ! {}{name} §7réussit un dé à coudre : §a{} §8(palier {})",
+                        "§b§lDÉ À COUDRE ! {}{name} §7réussit un dé à coudre : §a{} §8(niveau {})",
                         chat_code(*color),
                         signed(*points),
                         tier.number()
@@ -233,7 +289,7 @@ pub fn notices(announcement: &Announcement, name_of: impl Fn(PlayerId) -> String
                 out.push(chat(
                     everyone,
                     format!(
-                        "{}{name} §7a réussi son saut : §a{} §8({}, palier {})",
+                        "{}{name} §7a réussi son saut : §a{} §8({}, niveau {})",
                         chat_code(*color),
                         signed(*points),
                         plural(*neighbours, "voisin"),
@@ -265,7 +321,7 @@ pub fn notices(announcement: &Announcement, name_of: impl Fn(PlayerId) -> String
             chat(
                 everyone,
                 format!(
-                    "§f{} §7a raté son saut : §c{} §8(palier {})",
+                    "§f{} §7a raté son saut : §c{} §8(niveau {})",
                     name_of(*player),
                     signed(*points),
                     tier.number()
@@ -294,6 +350,7 @@ pub fn notices(announcement: &Announcement, name_of: impl Fn(PlayerId) -> String
         Announcement::Podium(standings) => podium_lines(standings)
             .into_iter()
             .map(|line| chat(everyone, line))
+            .chain(winner_notices(standings))
             .collect(),
     }
 }
@@ -478,7 +535,7 @@ mod tests {
             panic!("expected an action bar");
         };
         assert_eq!(*to, Audience::Player(id(1)));
-        assert!(text.contains("Palier 1") && text.contains("×1,5") && text.contains("7 s"));
+        assert_eq!(text, "§bNiveau 1 §8• §e×1,5 §8• §7saut dans §f7s");
         assert_eq!(out.len(), 1);
     }
 
@@ -518,14 +575,17 @@ mod tests {
     #[test]
     fn the_podium_ranks_with_medals_and_shares_places_on_ties() {
         let lines = podium_lines(&[standing(1, 80, 1), standing(2, 80, 1), standing(3, 40, 0)]);
-        assert_eq!(lines.len(), 4);
+        assert_eq!(lines.len(), 6);
+        assert_eq!(lines[0], RULE);
+        assert_eq!(lines[1], "§6§lCLASSEMENT §8• §fDé à coudre");
         assert!(
-            lines[1].starts_with("§6§l1.")
-                && lines[1].contains("P1")
-                && lines[1].contains("80 pts")
+            lines[2].starts_with("§6§l1.")
+                && lines[2].contains("P1")
+                && lines[2].contains("80 pts")
         );
-        assert!(lines[2].starts_with("§6§l1.") && lines[2].contains("P2"));
-        assert!(lines[3].starts_with("§c§l3.") && lines[3].contains("P3"));
+        assert!(lines[3].starts_with("§6§l1.") && lines[3].contains("P2"));
+        assert!(lines[4].starts_with("§c§l3.") && lines[4].contains("P3"));
+        assert_eq!(lines[5], RULE);
     }
 
     #[test]
@@ -534,7 +594,7 @@ mod tests {
             .map(|n| standing(n, 100 - n as i32 * 10, 0))
             .collect();
         let lines = podium_lines(&standings);
-        assert!(lines[5].starts_with("§75."));
+        assert!(lines[6].starts_with("§75."));
     }
 
     #[test]
@@ -547,6 +607,53 @@ mod tests {
         let quiet = notices(&Announcement::CountdownTick { seconds: 14 }, name);
         assert!(!quiet.iter().any(|n| matches!(n, Notice::Sound { .. })));
         assert!(!quiet.iter().any(|n| matches!(n, Notice::Chat { .. })));
+    }
+
+    #[test]
+    fn the_countdown_titles_follow_the_network_colours() {
+        let title = |seconds| {
+            titles(&notices(&Announcement::CountdownTick { seconds }, name))[0]
+                .1
+                .clone()
+        };
+        assert_eq!(title(5), "§a5");
+        assert_eq!(title(3), "§e3");
+        assert_eq!(title(1), "§c1");
+        let last = notices(&Announcement::CountdownTick { seconds: 1 }, name);
+        assert!(last.contains(&Notice::Sound {
+            to: Audience::Everyone,
+            cue: Cue::LastTick
+        }));
+    }
+
+    #[test]
+    fn the_countdown_start_is_told_once_in_chat() {
+        let out = notices(&Announcement::CountdownStarted { seconds: 15 }, name);
+        assert_eq!(
+            out,
+            vec![Notice::Chat {
+                to: Audience::Everyone,
+                text: "§eLa partie va bientôt commencer !".to_owned()
+            }]
+        );
+    }
+
+    #[test]
+    fn the_podium_ends_with_the_winner_in_chat_and_title() {
+        let out = notices(
+            &Announcement::Podium(vec![standing(1, 80, 1), standing(2, 40, 0)]),
+            name,
+        );
+        assert!(out.contains(&Notice::Chat {
+            to: Audience::Everyone,
+            text: "§6Victoire de §cP1 §6!".to_owned()
+        }));
+        assert_eq!(titles(&out)[0].1, "§6Victoire !");
+        let tie = notices(
+            &Announcement::Podium(vec![standing(1, 80, 1), standing(2, 80, 1)]),
+            name,
+        );
+        assert_eq!(titles(&tie)[0].1, "§6Égalité");
     }
 
     #[test]
