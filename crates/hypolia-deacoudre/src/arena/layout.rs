@@ -404,7 +404,7 @@ mod tests {
         assert!(matches!(layout.scenery(), Some(Scenery::Amphitheatre(_))));
         let blocks = map(&layout);
         assert_eq!(blocks[&(0, 66, -5)], BlockType::IronBars);
-        assert!(!blocks.contains_key(&(0, 79, -5)));
+        assert!(!blocks.contains_key(&(0, 89, -5)));
         assert_eq!(layout.stands().0.y, 76.0);
         assert_eq!(layout.waiting_room().0.z, 16.5);
     }
@@ -497,7 +497,7 @@ mod tests {
     fn the_platform_is_three_by_three_above_the_north_border_with_rails() {
         let layout = layout();
         let y = layout.platform_y(TierIndex::FIRST);
-        assert_eq!(y, 79);
+        assert_eq!(y, 89);
         let blocks: HashMap<(i32, i32, i32), BlockType> = layout
             .platform_blocks(y)
             .into_iter()
@@ -505,12 +505,12 @@ mod tests {
             .collect();
         for x in -1..=1 {
             for z in -6..=-4 {
-                assert_eq!(blocks[&(x, 79, z)], BlockType::QuartzBlock, "({x},{z})");
+                assert_eq!(blocks[&(x, 89, z)], BlockType::QuartzBlock, "({x},{z})");
             }
         }
-        assert_eq!(blocks[&(-2, 80, -5)], BlockType::IronBars);
-        assert_eq!(blocks[&(2, 80, -4)], BlockType::IronBars);
-        assert!(!blocks.contains_key(&(0, 80, -3)));
+        assert_eq!(blocks[&(-2, 90, -5)], BlockType::IronBars);
+        assert_eq!(blocks[&(2, 90, -4)], BlockType::IronBars);
+        assert!(!blocks.contains_key(&(0, 90, -3)));
         assert_eq!(blocks.len(), 15);
     }
 
@@ -518,8 +518,8 @@ mod tests {
     fn the_first_tier_spot_stands_on_its_platform() {
         let layout = layout();
         let (spot, _) = layout.tier_spot(TierIndex::FIRST);
-        assert_eq!((spot.x, spot.y, spot.z), (0.5, 80.0, -4.5));
-        assert_eq!(layout.tier_stand_y(TierIndex::FIRST), 80.0);
+        assert_eq!((spot.x, spot.y, spot.z), (0.5, 90.0, -4.5));
+        assert_eq!(layout.tier_stand_y(TierIndex::FIRST), 90.0);
     }
 
     #[test]
@@ -595,7 +595,7 @@ mod tests {
         assert_eq!(room.y, 120.0);
         assert_eq!((stands.x, rotation.yaw, rotation.pitch), (12.5, 90.0, 15.0));
         let (jump, _) = layout.tier_spot(TierIndex::FIRST);
-        assert_eq!((jump.x, jump.y, jump.z), (0.5, 80.0, -8.5));
+        assert_eq!((jump.x, jump.y, jump.z), (0.5, 90.0, -8.5));
         assert_eq!(layout.platform_center(), (0.5, -8.5));
     }
 

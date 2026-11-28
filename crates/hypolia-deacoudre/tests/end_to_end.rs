@@ -479,7 +479,7 @@ fn plain_arena() -> PathBuf {
     let path =
         std::env::temp_dir().join(format!("deacoudre-e2e-arena-{}.json", std::process::id()));
     if !path.exists() {
-        std::fs::write(&path, r#"{"decor": "none"}"#).expect("write the e2e arena");
+        std::fs::write(&path, r#"{"decor": "none", "tiers": [{"height": 15, "multiplier": 100}, {"height": 25, "multiplier": 150}, {"height": 35, "multiplier": 200}]}"#).expect("write the e2e arena");
     }
     path
 }

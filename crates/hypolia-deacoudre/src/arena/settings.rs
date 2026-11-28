@@ -83,15 +83,15 @@ pub struct TierSetting {
 fn default_tiers() -> Vec<TierSetting> {
     vec![
         TierSetting {
-            height: 15,
+            height: 25,
             multiplier: 100,
         },
         TierSetting {
-            height: 25,
+            height: 50,
             multiplier: 150,
         },
         TierSetting {
-            height: 35,
+            height: 75,
             multiplier: 200,
         },
     ]
