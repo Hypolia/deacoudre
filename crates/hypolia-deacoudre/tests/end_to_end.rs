@@ -776,6 +776,9 @@ fn spec_dac_17_fall_damage_placing_breaking_dropping_and_flowing_are_cancelled()
     rig.core.server.handle(Inbound::Console(
         "give Bob minecraft:water_bucket 1".to_owned(),
     ));
+    rig.core.server.handle(Inbound::Console(
+        "setblock 0 66 8 minecraft:water".to_owned(),
+    ));
     rig.core.pump(Duration::from_millis(400));
     confirm_teleports(&mut rig.core.server, &mut other);
 
